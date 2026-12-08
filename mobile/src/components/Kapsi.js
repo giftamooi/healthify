@@ -1,5 +1,6 @@
 // Kapsi: maskot kapsul hijau Healthify (sama dengan desain di canvas).
 // Pose: wave, cheer, umbrella, clipboard, heart, map, sad, sleepy
+import { StyleSheet, View } from 'react-native';
 import Svg, { Circle, Ellipse, G, Path, Rect, Text as SvgText } from 'react-native-svg';
 import { colors } from '../theme';
 
