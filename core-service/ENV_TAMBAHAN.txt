@@ -1,8 +1,0 @@
-# Tambahkan baris ini ke .env di STB (dan ke .env.example di repo, tanpa nilai asli).
-# Selama key masih "isi-nanti", tab Kondisi menampilkan status "belum tersedia" tanpa error.
-TEDUH_BASE_URL=https://teduh.stei.site/api
-TEDUH_API_KEY=isi-nanti
-TIDURKU_BASE_URL=https://nomtan.stei.fun/api
-TIDURKU_API_KEY=isi-nanti
-# Path endpoint kota TidurKu belum pasti (docs mereka belum bisa dibuka). Ganti bila berbeda.
-TIDURKU_CITY_PATH=/public/cities/{city}/sleep-score

@@ -64,6 +64,7 @@ def init_db() -> None:
     path = _db_path()
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     conn = sqlite3.connect(path)
+    conn.execute("PRAGMA journal_mode=WAL")  # baca & tulis bersamaan tanpa saling kunci
     conn.executescript(SCHEMA)
     # Migrasi kecil untuk database lama: kolom kota (dipakai TidurKu)
     cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
@@ -75,7 +76,8 @@ def init_db() -> None:
 
 def get_db():
     """Dependency FastAPI: satu koneksi per request, selalu ditutup."""
-    conn = sqlite3.connect(_db_path())
+    # FastAPI bisa membuka koneksi di satu thread dan memakainya di thread lain
+    conn = sqlite3.connect(_db_path(), check_same_thread=False, timeout=10)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     try:
