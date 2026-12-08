@@ -1,13 +1,16 @@
 """Healthify core service: semua endpoint ada di bawah prefix /api."""
 import json
 import sqlite3
+import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Response
+from pydantic import BaseModel, ConfigDict, Field
 
-from . import domain, weather
+from . import domain, partners, pharmacy, weather
 from .db import get_db, init_db
+from .docs import docs_page
 from .security import (
     create_token,
     current_user,
@@ -18,6 +21,12 @@ from .security import (
 
 EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 HORIZON_DAYS = 7
+WIB = timezone(timedelta(hours=7))
+SUPPORT_URL = "https://healing119.id"
+
+
+def today() -> str:
+    return datetime.now(WIB).date().isoformat()
 
 
 @asynccontextmanager
@@ -26,11 +35,38 @@ async def lifespan(_: FastAPI):
     yield
 
 
+TAGS = [
+    {"name": "umum", "description": "Cek apakah layanan hidup."},
+    {"name": "auth", "description": "Daftar dan masuk. Login mengembalikan **token JWT** yang dipakai di tombol **Authorize** (berlaku 24 jam)."},
+    {"name": "profil", "description": "Profil kesehatan: lokasi, kota, dan kerentanan (asma, alergi, ispa, flu). Lokasi wajib diisi sebelum skor risiko bisa dihitung."},
+    {"name": "obat", "description": "Lemari obat pengguna: daftar obat, stok, dan catatan minum obat. Stok berkurang otomatis setiap minum obat dicatat."},
+    {"name": "risiko", "description": "**Inti Healthify.** Skor risiko musiman 7 hari dari prakiraan cuaca Open-Meteo, dicocokkan dengan kerentanan dan sisa stok obat."},
+    {"name": "misi", "description": "Gamifikasi: misi harian, poin daun, level, hari beruntun, dan lencana. Poin hanya dari aksi sehat dan tidak pernah dikurangi."},
+    {"name": "apotek", "description": "Apotek terdekat dari **OpenStreetMap** (Overpass API, disimpan 1 jam) dan apotek favorit. Wajib menampilkan atribusi \"© kontributor OpenStreetMap\"."},
+    {"name": "kondisi", "description": "Integrasi kelompok lain: mood dan WHO-5 dari **Teduh** (pengguna menempelkan Kode Teduh), skor tidur per kota dari **TidurKu**. API key mereka disimpan di server, bukan di aplikasi."},
+    {"name": "publik", "description": "Untuk **kelompok lain**. Wajib header `X-API-Key` (minta ke kelompok Healthify). Data anonim, tanpa data pengguna."},
+]
+
+DESCRIPTION = """
+Layanan inti **Healthify** (kelompok Healthify, K02, II3160 × II3140).
+
+**Cara mencoba**
+1. `POST /api/auth/register` lalu `POST /api/auth/login` (akun demo: `demo@healthify.id` / `demo12345`).
+2. Salin `access_token`, klik **Authorize**, tempel di kolom *HTTPBearer*.
+3. Isi lokasi lewat `PUT /api/profile`, lalu coba `GET /api/readiness`.
+
+**Format galat:** semua galat berbentuk `{"detail": "pesan"}`.
+
+Bukan alat diagnosis. Semua data adalah data uji.
+"""
+
 app = FastAPI(
-    title="Healthify Core Service",
-    version="0.1.0",
-    description="Skor risiko musiman + kesiapan stok obat. Data uji saja, bukan diagnosis.",
-    docs_url="/api/docs",
+    title="Healthify API",
+    version="0.2.0",
+    description=DESCRIPTION,
+    openapi_tags=TAGS,
+    docs_url=None,
+    redoc_url=None,
     openapi_url="/api/openapi.json",
     lifespan=lifespan,
 )
@@ -38,24 +74,217 @@ router = APIRouter(prefix="/api")
 
 
 # ---------- skema ----------
+class ErrorOut(BaseModel):
+    detail: str = Field(examples=["Pesan galat"])
+
+
+def errors(*codes: int) -> dict:
+    text = {
+        400: "Data belum lengkap atau tidak valid",
+        401: "Token/API key tidak ada, salah, atau kedaluwarsa",
+        404: "Data tidak ditemukan",
+        409: "Data sudah ada",
+        422: "Isian tidak sesuai aturan (lihat detail)",
+        503: "Sumber data luar (cuaca/peta) sedang tidak tersedia",
+    }
+    return {c: {"model": ErrorOut, "description": text[c]} for c in codes}
+
+
 class Credentials(BaseModel):
-    email: str = Field(pattern=EMAIL_PATTERN)
-    password: str = Field(min_length=8, max_length=128)
+    model_config = ConfigDict(json_schema_extra={"examples": [{"email": "demo@healthify.id", "password": "demo12345"}]})
+    email: str = Field(pattern=EMAIL_PATTERN, description="Email unik")
+    password: str = Field(min_length=8, max_length=128, description="Minimal 8 karakter")
+
+
+class TokenOut(BaseModel):
+    access_token: str = Field(description="Tempel di tombol Authorize")
+    token_type: str = "bearer"
+
+
+class MessageOut(BaseModel):
+    message: str
 
 
 class ProfileIn(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [
+        {"latitude": -6.89, "longitude": 107.61, "city": "Bandung", "vulnerabilities": ["asma", "alergi"]}]})
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
-    vulnerabilities: list[str] = Field(default_factory=list, max_length=10)
+    city: str | None = Field(default=None, max_length=60, description="Nama kota untuk data tidur TidurKu (opsional)")
+    vulnerabilities: list[str] = Field(default_factory=list, max_length=10, description="asma, alergi, ispa, flu")
+
+
+class ProfileOut(BaseModel):
+    email: str
+    latitude: float | None
+    longitude: float | None
+    city: str | None
+    vulnerabilities: list[str]
+    points_earned: int = Field(0, description="Poin daun dari aksi ini (0 bila sudah dapat hari ini)")
 
 
 class MedicineIn(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [
+        {"name": "Salbutamol", "dose_per_intake": 1, "intakes_per_day": 2, "stock_units": 6}]})
     name: str = Field(min_length=1, max_length=100)
-    dose_per_intake: float = Field(gt=0)
-    intakes_per_day: int = Field(ge=1, le=12)
-    stock_units: float = Field(ge=0)
+    dose_per_intake: float = Field(gt=0, description="Unit tiap kali minum")
+    intakes_per_day: int = Field(ge=1, le=12, description="Berapa kali sehari")
+    stock_units: float = Field(ge=0, description="Total unit yang dimiliki sekarang")
 
 
+class MedicineOut(MedicineIn):
+    id: int
+    days_left: float | None = Field(description="Perkiraan stok cukup untuk berapa hari")
+
+
+class MedicineCreated(MedicineOut):
+    points_earned: int = 0
+
+
+class IntakeOut(BaseModel):
+    medicine_id: int
+    stock_units: float = Field(description="Sisa stok setelah dicatat")
+    days_left: float | None
+    taken_at: str
+    points_earned: int = 0
+
+
+class DayOut(BaseModel):
+    date: str
+    humid: bool = Field(description="Kelembaban rata-rata ≥ 80%")
+    rainy: bool = Field(description="Curah hujan ≥ 10 mm")
+
+
+class ReadinessOut(BaseModel):
+    risk_score: int = Field(description="0–100")
+    risk_level: str = Field(description="rendah | sedang | tinggi")
+    humid_days: int
+    rainy_days: int
+    stock_days_left: float | None
+    stock_runs_out_on: str | None = Field(description="Tanggal stok diperkirakan habis dalam 7 hari ke depan; null bila cukup")
+    days: list[DayOut] = Field(description="Kondisi per hari untuk Peta 7 hari")
+    advice: str
+    disclaimer: str
+
+
+class QuestOut(BaseModel):
+    id: str
+    title: str
+    subtitle: str
+    points: int
+    done: bool
+
+
+class QuestsOut(BaseModel):
+    date: str
+    done_count: int
+    quests: list[QuestOut]
+
+
+class BadgeOut(BaseModel):
+    id: str
+    name: str
+    earned: bool
+
+
+class ProgressOut(BaseModel):
+    points: int
+    level: int
+    title: str
+    level_start: int
+    next_level_at: int
+    streak_days: int
+    badges: list[BadgeOut]
+
+
+class PharmacyOut(BaseModel):
+    id: str = Field(description="ID OpenStreetMap, contoh node-123456")
+    name: str
+    latitude: float
+    longitude: float
+    distance_km: float | None
+    address: str | None
+    opening_hours: str | None = Field(description="Format OpenStreetMap, contoh Mo-Su 08:00-22:00; null bila tidak tercatat")
+    open_24h: bool | None
+    is_favorite: bool = False
+
+
+class PharmacyListOut(BaseModel):
+    attribution: str
+    radius_m: int
+    items: list[PharmacyOut]
+    points_earned: int = 0
+
+
+class FavoriteIn(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [
+        {"id": "node-123456", "name": "Apotek Dago", "latitude": -6.885, "longitude": 107.613,
+         "address": "Jl. Ir. H. Juanda", "opening_hours": "Mo-Su 08:00-22:00"}]})
+    id: str = Field(pattern=r"^(node|way|relation)-\d+$")
+    name: str = Field(min_length=1, max_length=120)
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    address: str | None = Field(default=None, max_length=200)
+    opening_hours: str | None = Field(default=None, max_length=200)
+
+
+class TeduhLinkIn(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"code": "3f2b8c1e-4a5d-4c8e-9b1a-2d3e4f5a6b7c"}]})
+    code: str = Field(description="Kode Teduh (UUID) dari Teduh: Profil → Privasi & Tentang → Bagikan ke aplikasi lain")
+
+
+class TeduhLinkOut(BaseModel):
+    connected: bool
+    verified: bool = Field(description="true bila Teduh sudah mengonfirmasi izin; false bila Teduh belum bisa dicek")
+
+
+class IntegrationsOut(BaseModel):
+    teduh_connected: bool
+    teduh_linked_at: str | None
+    city: str | None = Field(description="Kota yang dipakai untuk data TidurKu")
+
+
+class TeduhPart(BaseModel):
+    status: str = Field(description="connected | not_connected | consent_revoked | unavailable | not_configured")
+    average_mood_7d: float | None = Field(None, description="1–5 (Berat, Sedih, Biasa, Baik, Senang)")
+    mood_label: str | None = None
+    latest_who5: float | None = Field(None, description="0–100")
+    updated_at: str | None = None
+
+
+class TidurkuPart(BaseModel):
+    status: str = Field(description="ok | no_city | not_enough_data | unavailable | not_configured")
+    city: str | None = None
+    average_score: float | None = Field(None, description="Skor tidur rata-rata 0–100, anonim")
+    sample_size: int | None = None
+
+
+class WellbeingOut(BaseModel):
+    teduh: TeduhPart
+    tidurku: TidurkuPart
+    message: str = Field(description="Pesan singkat dari Kapsi, bukan diagnosis")
+    show_support: bool = Field(description="true bila mood/WHO-5 rendah: tampilkan tautan bantuan")
+    support_url: str
+    points_earned: int = 0
+
+
+class PublicRiskOut(BaseModel):
+    lat: float
+    lon: float
+    risk_score: int
+    risk_level: str
+    humid_days: int
+    rainy_days: int
+    horizon_days: int
+
+
+class PublicPharmaciesOut(BaseModel):
+    attribution: str
+    radius_m: int
+    items: list[PharmacyOut]
+
+
+# ---------- helper ----------
 def _weather_or_503(lat: float, lon: float):
     try:
         return weather.fetch_forecast(lat, lon, HORIZON_DAYS)
@@ -63,14 +292,55 @@ def _weather_or_503(lat: float, lon: float):
         raise HTTPException(503, "Data cuaca sementara tidak tersedia, coba lagi nanti")
 
 
+def _pharmacies_or_503(lat: float, lon: float, radius_m: int):
+    try:
+        return pharmacy.nearby(lat, lon, radius_m)
+    except pharmacy.PharmacyUnavailable:
+        raise HTTPException(503, "Data apotek (OpenStreetMap) sementara tidak tersedia, coba lagi nanti")
+
+
+def record_activity(db, user_id: int, kind: str) -> int:
+    """Catat aksi sehat sekali per hari. Mengembalikan poin yang baru didapat."""
+    cur = db.execute(
+        "INSERT OR IGNORE INTO activity_log (user_id, kind, day, points) VALUES (?, ?, ?, ?)",
+        (user_id, kind, today(), domain.POINTS[kind]),
+    )
+    db.commit()
+    return domain.POINTS[kind] if cur.rowcount else 0
+
+
+def _meds(db, user_id: int) -> list[dict]:
+    return [dict(r) for r in db.execute("SELECT * FROM medicines WHERE user_id = ?", (user_id,))]
+
+
+def _with_days(m: dict) -> dict:
+    left = domain.stock_days_left([m])
+    return {**m, "days_left": None if left is None else round(left, 1)}
+
+
+def _location(user, lat: float | None, lon: float | None) -> tuple[float, float]:
+    if lat is not None and lon is not None:
+        return lat, lon
+    if user["latitude"] is None:
+        raise HTTPException(400, "Lengkapi profil (lokasi) dulu lewat PUT /api/profile")
+    return user["latitude"], user["longitude"]
+
+
+# ---------- dokumentasi ----------
+@app.get("/api/docs", include_in_schema=False)
+def docs():
+    return docs_page(app.openapi_url, "Healthify API")
+
+
 # ---------- umum ----------
-@router.get("/health", tags=["umum"])
+@router.get("/health", tags=["umum"], summary="Cek status layanan")
 def health():
     return {"status": "ok"}
 
 
 # ---------- identitas & akses ----------
-@router.post("/auth/register", status_code=201, tags=["auth"])
+@router.post("/auth/register", status_code=201, tags=["auth"], summary="Daftar akun baru",
+             response_model=MessageOut, responses=errors(409))
 def register(body: Credentials, db=Depends(get_db)):
     try:
         db.execute(
@@ -83,7 +353,8 @@ def register(body: Credentials, db=Depends(get_db)):
     return {"message": "Pendaftaran berhasil"}
 
 
-@router.post("/auth/login", tags=["auth"])
+@router.post("/auth/login", tags=["auth"], summary="Masuk dan dapatkan token JWT",
+             response_model=TokenOut, responses=errors(401))
 def login(body: Credentials, db=Depends(get_db)):
     row = db.execute("SELECT * FROM users WHERE email = ?", (body.email.lower(),)).fetchone()
     if row is None or not verify_password(body.password, row["password_hash"]):
@@ -92,28 +363,47 @@ def login(body: Credentials, db=Depends(get_db)):
 
 
 # ---------- profil kesehatan ----------
-@router.put("/profile", tags=["profil"])
-def put_profile(body: ProfileIn, user=Depends(current_user), db=Depends(get_db)):
-    db.execute(
-        "UPDATE users SET latitude=?, longitude=?, vulnerabilities=? WHERE id=?",
-        (body.latitude, body.longitude, json.dumps(body.vulnerabilities), user["id"]),
-    )
-    db.commit()
-    return body
-
-
-@router.get("/profile", tags=["profil"])
-def get_profile(user=Depends(current_user)):
+def _profile_out(user, points: int = 0) -> dict:
     return {
         "email": user["email"],
         "latitude": user["latitude"],
         "longitude": user["longitude"],
+        "city": user["city"],
         "vulnerabilities": json.loads(user["vulnerabilities"]),
+        "points_earned": points,
     }
 
 
+@router.get("/profile", tags=["profil"], summary="Lihat profil kesehatan",
+            response_model=ProfileOut, responses=errors(401))
+def get_profile(user=Depends(current_user)):
+    return _profile_out(user)
+
+
+@router.put("/profile", tags=["profil"], summary="Simpan lokasi, kota, dan kerentanan",
+            description="Pertama kali lokasi diisi, pengguna mendapat poin misi *Lengkapi profil*.",
+            response_model=ProfileOut, responses=errors(401))
+def put_profile(body: ProfileIn, user=Depends(current_user), db=Depends(get_db)):
+    first_time = user["latitude"] is None
+    db.execute(
+        "UPDATE users SET latitude=?, longitude=?, city=?, vulnerabilities=? WHERE id=?",
+        (body.latitude, body.longitude, body.city, json.dumps(body.vulnerabilities), user["id"]),
+    )
+    db.commit()
+    points = record_activity(db, user["id"], "profile_complete") if first_time else 0
+    row = db.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+    return _profile_out(row, points)
+
+
 # ---------- manajemen obat ----------
-@router.post("/medicines", status_code=201, tags=["obat"])
+@router.get("/medicines", tags=["obat"], summary="Daftar obat di lemari",
+            response_model=list[MedicineOut], responses=errors(401))
+def list_medicines(user=Depends(current_user), db=Depends(get_db)):
+    return [_with_days(m) for m in _meds(db, user["id"])]
+
+
+@router.post("/medicines", status_code=201, tags=["obat"], summary="Tambah obat",
+             response_model=MedicineCreated, responses=errors(401))
 def add_medicine(body: MedicineIn, user=Depends(current_user), db=Depends(get_db)):
     cur = db.execute(
         "INSERT INTO medicines (user_id, name, dose_per_intake, intakes_per_day, stock_units) "
@@ -121,16 +411,12 @@ def add_medicine(body: MedicineIn, user=Depends(current_user), db=Depends(get_db
         (user["id"], body.name, body.dose_per_intake, body.intakes_per_day, body.stock_units),
     )
     db.commit()
-    return {"id": cur.lastrowid, **body.model_dump()}
+    points = record_activity(db, user["id"], "medicine_added")
+    return {**_with_days({"id": cur.lastrowid, **body.model_dump()}), "points_earned": points}
 
 
-@router.get("/medicines", tags=["obat"])
-def list_medicines(user=Depends(current_user), db=Depends(get_db)):
-    rows = db.execute("SELECT * FROM medicines WHERE user_id = ?", (user["id"],)).fetchall()
-    return [dict(r) for r in rows]
-
-
-@router.delete("/medicines/{medicine_id}", status_code=204, tags=["obat"])
+@router.delete("/medicines/{medicine_id}", status_code=204, tags=["obat"], summary="Hapus obat",
+               responses=errors(401, 404))
 def delete_medicine(medicine_id: int, user=Depends(current_user), db=Depends(get_db)):
     cur = db.execute(
         "DELETE FROM medicines WHERE id = ? AND user_id = ?", (medicine_id, user["id"])
@@ -138,38 +424,287 @@ def delete_medicine(medicine_id: int, user=Depends(current_user), db=Depends(get
     db.commit()
     if cur.rowcount == 0:
         raise HTTPException(404, "Obat tidak ditemukan")
+    return Response(status_code=204)
+
+
+@router.post("/medicines/{medicine_id}/intakes", status_code=201, tags=["obat"],
+             summary="Catat minum obat",
+             description="Mengurangi stok sebanyak satu dosis (tidak bisa di bawah 0) dan menyelesaikan misi *Catat minum obat*.",
+             response_model=IntakeOut, responses=errors(401, 404))
+def log_intake(medicine_id: int, user=Depends(current_user), db=Depends(get_db)):
+    row = db.execute(
+        "SELECT * FROM medicines WHERE id = ? AND user_id = ?", (medicine_id, user["id"])
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Obat tidak ditemukan")
+    stock = max(0.0, row["stock_units"] - row["dose_per_intake"])
+    taken_at = datetime.now(WIB).isoformat(timespec="seconds")
+    db.execute("UPDATE medicines SET stock_units = ? WHERE id = ?", (stock, medicine_id))
+    db.execute(
+        "INSERT INTO intake_logs (user_id, medicine_id, taken_at) VALUES (?, ?, ?)",
+        (user["id"], medicine_id, taken_at),
+    )
+    db.commit()
+    med = _with_days({**dict(row), "stock_units": stock})
+    return {
+        "medicine_id": medicine_id,
+        "stock_units": stock,
+        "days_left": med["days_left"],
+        "taken_at": taken_at,
+        "points_earned": record_activity(db, user["id"], "intake"),
+    }
 
 
 # ---------- risiko musiman (inti) ----------
-@router.get("/readiness", tags=["risiko"])
+@router.get("/readiness", tags=["risiko"], summary="Skor risiko 7 hari + kesiapan stok",
+            response_model=ReadinessOut, responses=errors(400, 401, 503))
 def readiness(user=Depends(current_user), db=Depends(get_db)):
-    """Skor risiko pengguna + saran kesiapan stok (butuh JWT)."""
+    """Skor risiko pengguna, kondisi per hari, dan saran kesiapan stok (butuh JWT)."""
     if user["latitude"] is None:
         raise HTTPException(400, "Lengkapi profil (lokasi) dulu lewat PUT /api/profile")
     days = _weather_or_503(user["latitude"], user["longitude"])
     vulns = json.loads(user["vulnerabilities"])
     score = domain.risk_score(days, vulns)
     level = domain.risk_level(score)
-    meds = [dict(r) for r in db.execute("SELECT * FROM medicines WHERE user_id = ?", (user["id"],))]
-    days_left = domain.stock_days_left(meds)
+    days_left = domain.stock_days_left(_meds(db, user["id"]))
     return {
         "risk_score": score,
         "risk_level": level,
         "humid_days": sum(d.is_humid for d in days),
         "rainy_days": sum(d.is_rainy for d in days),
         "stock_days_left": None if days_left is None else round(days_left, 1),
+        "stock_runs_out_on": domain.stock_runout_date(days, days_left),
+        "days": domain.day_summary(days),
         "advice": domain.readiness_advice(level, days_left, HORIZON_DAYS),
         "disclaimer": "Bukan diagnosis; bukan pengganti saran tenaga medis.",
     }
 
 
-@router.get("/public/risk", tags=["publik"])
+# ---------- misi & poin ----------
+def _activity(db, user_id: int) -> list[sqlite3.Row]:
+    return db.execute("SELECT kind, day, points FROM activity_log WHERE user_id = ?", (user_id,)).fetchall()
+
+
+@router.get("/quests/today", tags=["misi"], summary="Misi hari ini",
+            description="Disusun dari kondisi pengguna (paling banyak 3). Misi selesai otomatis saat aksinya dilakukan.",
+            response_model=QuestsOut, responses=errors(401))
+def quests_today(user=Depends(current_user), db=Depends(get_db)):
+    meds = _meds(db, user["id"])
+    t = today()
+    done = {r["kind"] for r in _activity(db, user["id"]) if r["day"] == t}
+    quests = domain.daily_quests(
+        done_today=done,
+        has_location=user["latitude"] is not None,
+        has_medicines=bool(meds),
+        stock_left=domain.stock_days_left(meds),
+    )
+    return {"date": t, "done_count": sum(q["done"] for q in quests), "quests": quests}
+
+
+@router.get("/progress", tags=["misi"], summary="Poin, level, hari beruntun, dan lencana",
+            response_model=ProgressOut, responses=errors(401))
+def progress(user=Depends(current_user), db=Depends(get_db)):
+    rows = _activity(db, user["id"])
+    active = {r["day"] for r in rows}
+    linked = db.execute(
+        "SELECT teduh_code FROM integrations WHERE user_id = ?", (user["id"],)
+    ).fetchone()
+    return {
+        **domain.level_info(sum(r["points"] for r in rows)),
+        "streak_days": domain.streak_days(active, today()),
+        "badges": domain.badges(
+            longest=domain.longest_streak(active),
+            has_location=user["latitude"] is not None,
+            stock_left=domain.stock_days_left(_meds(db, user["id"])),
+            teduh_linked=bool(linked and linked["teduh_code"]),
+        ),
+    }
+
+
+# ---------- apotek ----------
+def _favorite_ids(db, user_id: int) -> set[str]:
+    return {r["pharmacy_id"] for r in db.execute(
+        "SELECT pharmacy_id FROM pharmacy_favorites WHERE user_id = ?", (user_id,))}
+
+
+@router.get("/pharmacies/nearby", tags=["apotek"], summary="Apotek terdekat",
+            description="Memakai lokasi profil, atau `lat`/`lon` bila diisi. Hasil diurutkan dari yang terdekat (maks 20).",
+            response_model=PharmacyListOut, responses=errors(400, 401, 503))
+def pharmacies_nearby(
+    lat: float | None = Query(None, ge=-90, le=90),
+    lon: float | None = Query(None, ge=-180, le=180),
+    radius_m: int = Query(3000, ge=500, le=10000, description="Radius pencarian dalam meter"),
+    user=Depends(current_user),
+    db=Depends(get_db),
+):
+    la, lo = _location(user, lat, lon)
+    items = _pharmacies_or_503(la, lo, radius_m)
+    favs = _favorite_ids(db, user["id"])
+    return {
+        "attribution": pharmacy.ATTRIBUTION,
+        "radius_m": radius_m,
+        "items": [{**p, "is_favorite": p["id"] in favs} for p in items],
+        "points_earned": record_activity(db, user["id"], "pharmacy_check"),
+    }
+
+
+@router.get("/pharmacies/favorites", tags=["apotek"], summary="Daftar apotek favorit",
+            description="Tetap bisa dibuka walau OpenStreetMap sedang tidak merespons.",
+            response_model=list[PharmacyOut], responses=errors(401))
+def list_favorites(user=Depends(current_user), db=Depends(get_db)):
+    rows = db.execute(
+        "SELECT * FROM pharmacy_favorites WHERE user_id = ? ORDER BY created_at DESC", (user["id"],)
+    ).fetchall()
+    out = []
+    for r in rows:
+        dist = None
+        if user["latitude"] is not None:
+            dist = round(pharmacy.distance_km(user["latitude"], user["longitude"], r["latitude"], r["longitude"]), 2)
+        out.append({
+            "id": r["pharmacy_id"], "name": r["name"], "latitude": r["latitude"], "longitude": r["longitude"],
+            "distance_km": dist, "address": r["address"], "opening_hours": r["opening_hours"],
+            "open_24h": True if r["opening_hours"] == "24/7" else None, "is_favorite": True,
+        })
+    return out
+
+
+@router.post("/pharmacies/favorites", status_code=201, tags=["apotek"], summary="Simpan apotek favorit",
+             description="Kirim data apotek dari `GET /api/pharmacies/nearby`. Menyimpan ulang apotek yang sama tidak membuat duplikat.",
+             response_model=MessageOut, responses=errors(401))
+def add_favorite(body: FavoriteIn, user=Depends(current_user), db=Depends(get_db)):
+    db.execute(
+        "INSERT OR REPLACE INTO pharmacy_favorites "
+        "(user_id, pharmacy_id, name, latitude, longitude, address, opening_hours, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (user["id"], body.id, body.name, body.latitude, body.longitude, body.address,
+         body.opening_hours, datetime.now(WIB).isoformat(timespec="seconds")),
+    )
+    db.commit()
+    return {"message": "Apotek disimpan ke favorit"}
+
+
+@router.delete("/pharmacies/favorites/{pharmacy_id}", status_code=204, tags=["apotek"],
+               summary="Hapus apotek favorit", responses=errors(401, 404))
+def delete_favorite(pharmacy_id: str, user=Depends(current_user), db=Depends(get_db)):
+    cur = db.execute(
+        "DELETE FROM pharmacy_favorites WHERE user_id = ? AND pharmacy_id = ?", (user["id"], pharmacy_id)
+    )
+    db.commit()
+    if cur.rowcount == 0:
+        raise HTTPException(404, "Apotek favorit tidak ditemukan")
+    return Response(status_code=204)
+
+
+# ---------- kondisi: Teduh + TidurKu ----------
+def _teduh_code(db, user_id: int) -> str | None:
+    row = db.execute("SELECT teduh_code FROM integrations WHERE user_id = ?", (user_id,)).fetchone()
+    return row["teduh_code"] if row else None
+
+
+@router.get("/integrations", tags=["kondisi"], summary="Status aplikasi terhubung",
+            response_model=IntegrationsOut, responses=errors(401))
+def integrations(user=Depends(current_user), db=Depends(get_db)):
+    row = db.execute("SELECT * FROM integrations WHERE user_id = ?", (user["id"],)).fetchone()
+    return {
+        "teduh_connected": bool(row and row["teduh_code"]),
+        "teduh_linked_at": row["teduh_linked_at"] if row and row["teduh_code"] else None,
+        "city": user["city"],
+    }
+
+
+@router.put("/integrations/teduh", tags=["kondisi"], summary="Hubungkan Teduh dengan Kode Teduh",
+            description="Kode dicek ke Teduh bila memungkinkan. Bila Teduh menjawab belum ada izin, kode ditolak (400).",
+            response_model=TeduhLinkOut, responses=errors(400, 401))
+def link_teduh(body: TeduhLinkIn, user=Depends(current_user), db=Depends(get_db)):
+    try:
+        code = str(uuid.UUID(body.code.strip()))
+    except ValueError:
+        raise HTTPException(400, "Kode Teduh harus berbentuk UUID, contoh 3f2b8c1e-4a5d-4c8e-9b1a-2d3e4f5a6b7c")
+    verified = False
+    try:
+        partners.teduh_summary(code)
+        verified = True
+    except partners.ConsentRevoked:
+        raise HTTPException(400, "Kode belum diberi izin untuk Healthify di aplikasi Teduh")
+    except (partners.PartnerNotConfigured, partners.PartnerUnavailable):
+        pass  # simpan dulu, dicek lagi saat GET /api/wellbeing
+    db.execute(
+        "INSERT INTO integrations (user_id, teduh_code, teduh_linked_at) VALUES (?, ?, ?) "
+        "ON CONFLICT(user_id) DO UPDATE SET teduh_code = excluded.teduh_code, teduh_linked_at = excluded.teduh_linked_at",
+        (user["id"], code, datetime.now(WIB).isoformat(timespec="seconds")),
+    )
+    db.commit()
+    return {"connected": True, "verified": verified}
+
+
+@router.delete("/integrations/teduh", status_code=204, tags=["kondisi"], summary="Putuskan Teduh",
+               description="Menghapus Kode Teduh dan data Teduh yang tersimpan sementara.", responses=errors(401))
+def unlink_teduh(user=Depends(current_user), db=Depends(get_db)):
+    code = _teduh_code(db, user["id"])
+    db.execute("UPDATE integrations SET teduh_code = NULL, teduh_linked_at = NULL WHERE user_id = ?", (user["id"],))
+    db.commit()
+    if code:
+        partners.forget("teduh", code)
+    return Response(status_code=204)
+
+
+@router.get("/wellbeing", tags=["kondisi"], summary="Kondisi minggu ini (Teduh + TidurKu)",
+            description=(
+                "Menggabungkan mood 7 hari dan WHO-5 dari Teduh dengan skor tidur kota dari TidurKu. "
+                "Bila salah satu API mati, bagian itu berstatus `unavailable` dan bagian lain tetap tampil. "
+                "Bila Teduh menjawab 403, Kode Teduh dihapus (status `consent_revoked`)."
+            ),
+            response_model=WellbeingOut, responses=errors(401))
+def wellbeing(user=Depends(current_user), db=Depends(get_db)):
+    # Teduh
+    code = _teduh_code(db, user["id"])
+    teduh = {"status": "not_connected"}
+    if code:
+        try:
+            s = partners.teduh_summary(code)
+            teduh = {"status": "connected", **s, "mood_label": domain.mood_label(s["average_mood_7d"])}
+        except partners.ConsentRevoked:
+            db.execute("UPDATE integrations SET teduh_code = NULL, teduh_linked_at = NULL WHERE user_id = ?", (user["id"],))
+            db.commit()
+            partners.forget("teduh", code)
+            teduh = {"status": "consent_revoked"}
+        except partners.PartnerNotConfigured:
+            teduh = {"status": "not_configured"}
+        except partners.PartnerUnavailable:
+            teduh = {"status": "unavailable"}
+    # TidurKu
+    city = user["city"]
+    tidurku = {"status": "no_city", "city": city}
+    if city:
+        try:
+            t = partners.tidurku_city(city)
+            tidurku = {"status": "ok" if t["average_score"] is not None else "not_enough_data", "city": city,
+                       "average_score": t["average_score"], "sample_size": t["sample_size"]}
+        except partners.PartnerNotConfigured:
+            tidurku = {"status": "not_configured", "city": city}
+        except (partners.PartnerUnavailable, partners.ConsentRevoked):
+            tidurku = {"status": "unavailable", "city": city}
+
+    mood, who5 = teduh.get("average_mood_7d"), teduh.get("latest_who5")
+    return {
+        "teduh": teduh,
+        "tidurku": tidurku,
+        "message": domain.wellbeing_message(mood, tidurku.get("average_score")),
+        "show_support": domain.needs_support(mood, who5),
+        "support_url": SUPPORT_URL,
+        "points_earned": record_activity(db, user["id"], "wellbeing_check"),
+    }
+
+
+# ---------- untuk kelompok lain ----------
+@router.get("/public/risk", tags=["publik"], summary="Skor risiko per lokasi",
+            response_model=PublicRiskOut, responses=errors(401, 503))
 def public_risk(
-    lat: float = Query(ge=-90, le=90),
-    lon: float = Query(ge=-180, le=180),
+    lat: float = Query(ge=-90, le=90, examples=[-6.89]),
+    lon: float = Query(ge=-180, le=180, examples=[107.61]),
     _key: str = Depends(require_api_key),
 ):
-    """Skor risiko per lokasi untuk kelompok lain (butuh header X-API-Key)."""
+    """Skor risiko 7 hari untuk satu koordinat, tanpa data pengguna (butuh header X-API-Key)."""
     days = _weather_or_503(lat, lon)
     score = domain.risk_score(days, [])
     return {
@@ -181,6 +716,18 @@ def public_risk(
         "rainy_days": sum(d.is_rainy for d in days),
         "horizon_days": HORIZON_DAYS,
     }
+
+
+@router.get("/public/pharmacies", tags=["publik"], summary="Apotek terdekat dari satu koordinat",
+            response_model=PublicPharmaciesOut, responses=errors(401, 503))
+def public_pharmacies(
+    lat: float = Query(ge=-90, le=90, examples=[-6.89]),
+    lon: float = Query(ge=-180, le=180, examples=[107.61]),
+    radius_m: int = Query(3000, ge=500, le=10000),
+    _key: str = Depends(require_api_key),
+):
+    """Data apotek OpenStreetMap untuk kelompok lain (butuh header X-API-Key). Tampilkan atribusinya."""
+    return {"attribution": pharmacy.ATTRIBUTION, "radius_m": radius_m, "items": _pharmacies_or_503(lat, lon, radius_m)}
 
 
 app.include_router(router)

@@ -37,3 +37,47 @@ def test_stock_days_left_uses_fastest_running_out():
 def test_advice_warns_when_stock_short_and_risk_high():
     assert "menambah stok" in readiness_advice("tinggi", 3, 7)
     assert "cukup" in readiness_advice("rendah", 3, 7)
+
+
+# ---------- fitur baru ----------
+from app.domain import (  # noqa: E402
+    daily_quests,
+    level_info,
+    longest_streak,
+    mood_label,
+    needs_support,
+    stock_runout_date,
+    streak_days,
+)
+
+
+def test_runout_date_inside_forecast():
+    d = days(90, 15)
+    assert stock_runout_date(d, 2.7) == "2026-12-03"
+    assert stock_runout_date(d, 10) is None
+    assert stock_runout_date(d, None) is None
+
+
+def test_level_and_title():
+    assert level_info(120) == {"level": 3, "title": "Penjaga Rajin", "points": 120, "level_start": 100, "next_level_at": 150}
+    assert level_info(0)["level"] == 1
+
+
+def test_streak_counts_back_from_today_or_yesterday():
+    active = {"2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07"}
+    assert streak_days(active, "2026-12-08") == 4  # hari ini belum ada aksi
+    assert streak_days(active | {"2026-12-08"}, "2026-12-08") == 5
+    assert streak_days({"2026-12-01"}, "2026-12-08") == 0
+    assert longest_streak(active | {"2026-12-01"}) == 4
+
+
+def test_quests_follow_user_state():
+    q = daily_quests(done_today={"intake"}, has_location=True, has_medicines=True, stock_left=2.7)
+    assert [x["id"] for x in q] == ["intake", "pharmacy_check", "wellbeing_check"] and q[0]["done"]
+    q = daily_quests(done_today=set(), has_location=False, has_medicines=False, stock_left=None)
+    assert [x["id"] for x in q] == ["profile_complete", "medicine_added", "wellbeing_check"]
+
+
+def test_mood_label_and_support():
+    assert mood_label(2.6) == "Biasa" and mood_label(None) is None
+    assert needs_support(1.8, None) and needs_support(None, 20) and not needs_support(3.4, 56)

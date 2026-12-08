@@ -1,0 +1,104 @@
+"""Anti-corruption layer untuk API kelompok lain (Teduh dan TidurKu).
+
+API key kelompok lain disimpan di .env server ini, tidak pernah dikirim ke aplikasi.
+Semua alamat dan key bisa diganti lewat .env tanpa mengubah kode.
+"""
+import os
+import time
+from urllib.parse import quote
+
+import httpx
+
+USER_AGENT = "Healthify/1.0 (kelompok-healthify, K02)"
+TIMEOUT_SECONDS = 10       # sesuai saran panduan Teduh
+CACHE_TTL_SECONDS = 300    # simpan 5 menit, jangan panggil tiap layar dibuka
+_cache: dict[tuple, tuple[float, dict]] = {}
+
+
+class PartnerNotConfigured(Exception):
+    """URL atau API key kelompok lain belum diisi di .env."""
+
+
+class PartnerUnavailable(Exception):
+    """API kelompok lain mati, lambat, atau membalas galat."""
+
+
+class ConsentRevoked(Exception):
+    """Teduh membalas 403: pengguna belum/tidak lagi memberi izin."""
+
+
+def _get(service: str, url: str, api_key: str) -> dict:
+    key = (service, url)
+    hit = _cache.get(key)
+    if hit and time.time() - hit[0] < CACHE_TTL_SECONDS:
+        return hit[1]
+    try:
+        resp = httpx.get(url, headers={"X-API-Key": api_key, "User-Agent": USER_AGENT}, timeout=TIMEOUT_SECONDS)
+    except httpx.HTTPError as exc:
+        raise PartnerUnavailable(f"{service} tidak bisa dihubungi") from exc
+    if resp.status_code == 403:
+        raise ConsentRevoked(service)
+    if resp.status_code != 200:
+        raise PartnerUnavailable(f"{service} membalas {resp.status_code}")
+    try:
+        data = resp.json()
+    except ValueError as exc:
+        raise PartnerUnavailable(f"{service} membalas bukan JSON") from exc
+    _cache[key] = (time.time(), data)
+    return data
+
+
+def forget(service: str, url_part: str) -> None:
+    for k in [k for k in _cache if k[0] == service and url_part in k[1]]:
+        _cache.pop(k, None)
+
+
+# ---------- Teduh (bentuk B: ringkasan per pengguna) ----------
+def _teduh_conf() -> tuple[str, str]:
+    base = os.getenv("TEDUH_BASE_URL", "https://teduh.stei.site/api").rstrip("/")
+    key = os.getenv("TEDUH_API_KEY", "")
+    if not key or key.startswith("isi-"):
+        raise PartnerNotConfigured("TEDUH_API_KEY belum diisi")
+    return base, key
+
+
+def teduh_summary(code: str) -> dict:
+    """GET /partner/users/{kode}/wellbeing-summary -> istilah Healthify."""
+    base, key = _teduh_conf()
+    data = _get("teduh", f"{base}/partner/users/{quote(code)}/wellbeing-summary", key)
+    return {
+        "average_mood_7d": data.get("averageMood7Days"),
+        "latest_who5": data.get("latestWho5Score"),
+        "updated_at": data.get("updatedAt"),
+    }
+
+
+# ---------- TidurKu (agregat anonim per kota) ----------
+def _tidurku_conf() -> tuple[str, str, str]:
+    base = os.getenv("TIDURKU_BASE_URL", "https://nomtan.stei.fun/api").rstrip("/")
+    key = os.getenv("TIDURKU_API_KEY", "")
+    # Path belum pasti (docs TidurKu belum bisa dibuka). Ganti di .env bila berbeda.
+    path = os.getenv("TIDURKU_CITY_PATH", "/public/cities/{city}/sleep-score")
+    if not key or key.startswith("isi-"):
+        raise PartnerNotConfigured("TIDURKU_API_KEY belum diisi")
+    return base, key, path
+
+
+def _first(data: dict, *names):
+    for n in names:
+        if data.get(n) is not None:
+            return data[n]
+    return None
+
+
+def tidurku_city(city: str) -> dict:
+    """Skor tidur rata-rata satu kota. Menerima beberapa nama field yang umum."""
+    base, key, path = _tidurku_conf()
+    data = _get("tidurku", base + path.replace("{city}", quote(city)), key)
+    if isinstance(data.get("data"), dict):
+        data = data["data"]
+    return {
+        "average_score": _first(data, "average_score", "averageScore", "avg_score", "score"),
+        "sample_size": _first(data, "users", "user_count", "sample_size", "sessions"),
+        "period_days": _first(data, "period_days", "periodDays", "days"),
+    }

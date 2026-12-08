@@ -7,30 +7,68 @@ def _db_path() -> str:
     return os.getenv("DB_PATH", "/data/Healthify.db")
 
 
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    email         TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    latitude      REAL,
+    longitude     REAL,
+    vulnerabilities TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE IF NOT EXISTS medicines (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id          INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name             TEXT NOT NULL,
+    dose_per_intake  REAL NOT NULL,
+    intakes_per_day  INTEGER NOT NULL,
+    stock_units      REAL NOT NULL
+);
+-- Catatan minum obat (dipakai misi harian dan riwayat)
+CREATE TABLE IF NOT EXISTS intake_logs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    medicine_id INTEGER REFERENCES medicines(id) ON DELETE SET NULL,
+    taken_at    TEXT NOT NULL
+);
+-- Satu baris per jenis aksi per hari: dasar poin, misi, dan hari beruntun
+CREATE TABLE IF NOT EXISTS activity_log (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind    TEXT NOT NULL,
+    day     TEXT NOT NULL,
+    points  INTEGER NOT NULL,
+    PRIMARY KEY (user_id, kind, day)
+);
+-- Apotek favorit: salinan data supaya tetap bisa dibuka saat peta tidak merespons
+CREATE TABLE IF NOT EXISTS pharmacy_favorites (
+    user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    pharmacy_id   TEXT NOT NULL,
+    name          TEXT NOT NULL,
+    latitude      REAL NOT NULL,
+    longitude     REAL NOT NULL,
+    address       TEXT,
+    opening_hours TEXT,
+    created_at    TEXT NOT NULL,
+    PRIMARY KEY (user_id, pharmacy_id)
+);
+-- Kode Teduh milik pengguna (bentuk B integrasi Teduh)
+CREATE TABLE IF NOT EXISTS integrations (
+    user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    teduh_code TEXT,
+    teduh_linked_at TEXT
+);
+"""
+
+
 def init_db() -> None:
     path = _db_path()
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     conn = sqlite3.connect(path)
-    conn.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS users (
-            id            INTEGER PRIMARY KEY AUTOINCREMENT,
-            email         TEXT NOT NULL UNIQUE,
-            password_hash TEXT NOT NULL,
-            latitude      REAL,
-            longitude     REAL,
-            vulnerabilities TEXT NOT NULL DEFAULT '[]'
-        );
-        CREATE TABLE IF NOT EXISTS medicines (
-            id               INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id          INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            name             TEXT NOT NULL,
-            dose_per_intake  REAL NOT NULL,
-            intakes_per_day  INTEGER NOT NULL,
-            stock_units      REAL NOT NULL
-        );
-        """
-    )
+    conn.executescript(SCHEMA)
+    # Migrasi kecil untuk database lama: kolom kota (dipakai TidurKu)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+    if "city" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN city TEXT")
     conn.commit()
     conn.close()
 

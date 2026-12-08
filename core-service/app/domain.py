@@ -66,3 +66,126 @@ def readiness_advice(level: str, days_left: float | None, horizon_days: int) -> 
             "Pertimbangkan menambah stok sebelum periode rawan."
         )
     return "Stok obat cukup untuk periode ini."
+
+
+# ---------- peta 7 hari ----------
+def day_summary(days: list[DayCondition]) -> list[dict]:
+    """Kondisi per hari untuk 'Peta 7 hari' di aplikasi."""
+    return [{"date": d.date, "humid": d.is_humid, "rainy": d.is_rainy} for d in days]
+
+
+def stock_runout_date(days: list[DayCondition], days_left: float | None) -> str | None:
+    """Tanggal (dari prakiraan) saat stok diperkirakan habis; None bila cukup/tidak ada obat."""
+    if days_left is None or not days or days_left >= len(days):
+        return None
+    return days[int(days_left)].date
+
+
+# ---------- misi, poin, level (gamifikasi) ----------
+# Poin hanya dari aksi sehat; tiap jenis aksi dihitung sekali per hari. Tidak ada pengurangan poin.
+POINTS = {
+    "intake": 10,            # mencatat minum obat
+    "medicine_added": 10,    # menambah obat ke lemari
+    "pharmacy_check": 10,    # mengecek apotek terdekat
+    "wellbeing_check": 10,   # mengecek kondisi (Teduh + TidurKu)
+    "profile_complete": 20,  # mengisi lokasi profil
+}
+POINTS_PER_LEVEL = 50
+LEVEL_TITLES = ["Pemula", "Mulai Rutin", "Penjaga Rajin", "Siaga Musim", "Sahabat Kapsi"]
+LOW_STOCK_DAYS = 7
+
+
+def level_info(points: int) -> dict:
+    level = points // POINTS_PER_LEVEL + 1
+    return {
+        "level": level,
+        "title": LEVEL_TITLES[min(level, len(LEVEL_TITLES)) - 1],
+        "points": points,
+        "level_start": (level - 1) * POINTS_PER_LEVEL,
+        "next_level_at": level * POINTS_PER_LEVEL,
+    }
+
+
+def streak_days(active_days: set[str], today: str) -> int:
+    """Hari beruntun sampai hari ini (atau kemarin, kalau hari ini belum ada aksi)."""
+    from datetime import date, timedelta
+
+    d = date.fromisoformat(today)
+    if today not in active_days:
+        d -= timedelta(days=1)
+    n = 0
+    while d.isoformat() in active_days:
+        n += 1
+        d -= timedelta(days=1)
+    return n
+
+
+def longest_streak(active_days: set[str]) -> int:
+    from datetime import date, timedelta
+
+    best = 0
+    for s in active_days:
+        d = date.fromisoformat(s)
+        if (d - timedelta(days=1)).isoformat() in active_days:
+            continue  # bukan awal rangkaian
+        n = 0
+        while (d + timedelta(days=n)).isoformat() in active_days:
+            n += 1
+        best = max(best, n)
+    return best
+
+
+def badges(*, longest: int, has_location: bool, stock_left: float | None, teduh_linked: bool) -> list[dict]:
+    return [
+        {"id": "streak_5", "name": "5 hari beruntun", "earned": longest >= 5},
+        {"id": "profile_complete", "name": "Profil lengkap", "earned": has_location},
+        {"id": "stock_safe_7", "name": "Stok aman 7 hari", "earned": stock_left is not None and stock_left >= LOW_STOCK_DAYS},
+        {"id": "teduh_linked", "name": "Teduh terhubung", "earned": teduh_linked},
+    ]
+
+
+def daily_quests(*, done_today: set[str], has_location: bool, has_medicines: bool, stock_left: float | None) -> list[dict]:
+    """Misi hari ini, disusun dari kondisi pengguna. Paling banyak 3."""
+    quests = []
+    if not has_location:
+        quests.append(("profile_complete", "Lengkapi profil", "Lokasi dan kerentanan"))
+    if has_medicines:
+        quests.append(("intake", "Catat minum obat", "Tandai obat yang sudah diminum"))
+    else:
+        quests.append(("medicine_added", "Catat obat rutinmu", "Tambah obat ke lemari"))
+    if stock_left is not None and stock_left < LOW_STOCK_DAYS:
+        quests.append(("pharmacy_check", "Tambah stok obat", "Cari apotek terdekat"))
+    quests.append(("wellbeing_check", "Cek kondisimu", "Mood & tidur"))
+    return [
+        {"id": k, "title": t, "subtitle": s, "points": POINTS[k], "done": k in done_today}
+        for k, t, s in quests[:3]
+    ]
+
+
+# ---------- kondisi (Teduh + TidurKu) ----------
+MOOD_LABELS = ["Berat", "Sedih", "Biasa", "Baik", "Senang"]
+
+
+def mood_label(avg: float | None) -> str | None:
+    if avg is None:
+        return None
+    return MOOD_LABELS[max(1, min(5, round(avg))) - 1]
+
+
+def needs_support(avg_mood: float | None, who5: float | None) -> bool:
+    """Tampilkan ajakan ke layanan bantuan. Bukan diagnosis, hanya ambang sederhana."""
+    return (avg_mood is not None and avg_mood <= 2.0) or (who5 is not None and who5 < 28)
+
+
+def wellbeing_message(avg_mood: float | None, sleep_score: float | None) -> str:
+    low_mood = avg_mood is not None and avg_mood < 3
+    low_sleep = sleep_score is not None and sleep_score < 60
+    if low_mood and low_sleep:
+        return "Mood dan tidur di sekitarmu sedang kurang baik. Istirahat cukup dan jaga stok obatmu."
+    if low_mood:
+        return "Mood-mu sedang turun. Istirahat dulu, Kapsi jaga stok obatmu."
+    if low_sleep:
+        return "Skor tidur di kotamu sedang rendah. Usahakan tidur 7–9 jam."
+    if avg_mood is None and sleep_score is None:
+        return "Hubungkan Teduh untuk melihat kondisimu di sini."
+    return "Kondisimu minggu ini cukup baik. Pertahankan, ya!"

@@ -1,0 +1,184 @@
+"""Tes fitur baru: peta 7 hari, misi & poin, apotek, kondisi (Teduh + TidurKu), docs."""
+import pytest
+from fastapi.testclient import TestClient
+
+from app import partners, pharmacy, weather
+from app.domain import DayCondition
+
+TEDUH_CODE = "3f2b8c1e-4a5d-4c8e-9b1a-2d3e4f5a6b7c"
+FAKE_PHARMACIES = [
+    {"id": "node-1", "name": "Apotek Dago", "latitude": -6.885, "longitude": 107.613, "distance_km": 0.6,
+     "address": "Jl. Ir. H. Juanda", "opening_hours": "Mo-Su 08:00-22:00", "open_24h": None},
+    {"id": "way-2", "name": "Apotek Taman Sari", "latitude": -6.9, "longitude": 107.6, "distance_km": 2.2,
+     "address": None, "opening_hours": "24/7", "open_24h": True},
+]
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "test.db"))
+    monkeypatch.setenv("JWT_SECRET", "test-secret")
+    monkeypatch.setenv("API_KEYS", "kunci-uji")
+    # Tidak memanggil internet saat tes
+    fake = [DayCondition(f"2026-12-0{i+1}", 90.0, 15.0) for i in range(7)]
+    monkeypatch.setattr(weather, "fetch_forecast", lambda lat, lon, days=7: fake)
+    monkeypatch.setattr(pharmacy, "nearby", lambda lat, lon, radius_m=3000: FAKE_PHARMACIES)
+    monkeypatch.setattr(partners, "teduh_summary", lambda code: {
+        "average_mood_7d": 2.6, "latest_who5": 48, "updated_at": "2026-12-07T10:00:00.000Z"})
+    monkeypatch.setattr(partners, "tidurku_city", lambda city: {
+        "average_score": 71, "sample_size": 12, "period_days": 7})
+    from app.main import app
+
+    with TestClient(app) as c:
+        yield c
+
+
+def login(client):
+    creds = {"email": "a@b.co", "password": "rahasia123"}
+    client.post("/api/auth/register", json=creds)
+    token = client.post("/api/auth/login", json=creds).json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def with_profile(client):
+    h = login(client)
+    client.put("/api/profile", headers=h, json={"latitude": -6.89, "longitude": 107.61, "city": "Bandung", "vulnerabilities": ["asma"]})
+    return h
+
+
+# ---------- docs ----------
+def test_docs_page_is_themed(client):
+    r = client.get("/api/docs")
+    assert r.status_code == 200 and "Healthify API" in r.text and "Nunito" in r.text
+    spec = client.get("/api/openapi.json").json()
+    assert {t["name"] for t in spec["tags"]} >= {"apotek", "kondisi", "misi"}
+
+
+# ---------- risiko ----------
+def test_readiness_has_days_and_runout_date(client):
+    h = with_profile(client)
+    client.post("/api/medicines", headers=h, json={"name": "Salbutamol", "dose_per_intake": 1, "intakes_per_day": 2, "stock_units": 6})
+    r = client.get("/api/readiness", headers=h).json()
+    assert len(r["days"]) == 7 and r["days"][0] == {"date": "2026-12-01", "humid": True, "rainy": True}
+    assert r["stock_runs_out_on"] == "2026-12-04"  # habis setelah 3 hari
+
+
+# ---------- profil ----------
+def test_profile_saves_city_and_gives_points_once(client):
+    h = login(client)
+    body = {"latitude": -6.89, "longitude": 107.61, "city": "Bandung", "vulnerabilities": []}
+    first = client.put("/api/profile", headers=h, json=body).json()
+    again = client.put("/api/profile", headers=h, json=body).json()
+    assert first["city"] == "Bandung" and first["points_earned"] == 20 and again["points_earned"] == 0
+
+
+# ---------- obat & misi ----------
+def test_intake_reduces_stock_and_completes_quest(client):
+    h = with_profile(client)
+    med = client.post("/api/medicines", headers=h, json={"name": "Salbutamol", "dose_per_intake": 1, "intakes_per_day": 2, "stock_units": 6}).json()
+    assert med["days_left"] == 3.0 and med["points_earned"] == 10
+    r = client.post(f"/api/medicines/{med['id']}/intakes", headers=h).json()
+    assert r["stock_units"] == 5 and r["points_earned"] == 10
+    assert client.post(f"/api/medicines/{med['id']}/intakes", headers=h).json()["points_earned"] == 0
+    quests = client.get("/api/quests/today", headers=h).json()["quests"]
+    assert next(q for q in quests if q["id"] == "intake")["done"] is True
+    assert any(q["id"] == "pharmacy_check" for q in quests)  # stok < 7 hari
+
+
+def test_intake_on_other_users_medicine_is_404(client):
+    assert client.post("/api/medicines/999/intakes", headers=login(client)).status_code == 404
+
+
+def test_progress_counts_points_level_and_streak(client):
+    h = with_profile(client)  # +20
+    client.post("/api/medicines", headers=h, json={"name": "Vit C", "dose_per_intake": 1, "intakes_per_day": 1, "stock_units": 14})  # +10
+    p = client.get("/api/progress", headers=h).json()
+    assert p["points"] == 30 and p["level"] == 1 and p["streak_days"] == 1
+    earned = {b["id"] for b in p["badges"] if b["earned"]}
+    assert {"profile_complete", "stock_safe_7"} <= earned
+
+
+# ---------- apotek ----------
+def test_nearby_pharmacies_and_favorites(client):
+    h = with_profile(client)
+    r = client.get("/api/pharmacies/nearby", headers=h).json()
+    assert r["attribution"].startswith("©") and len(r["items"]) == 2 and r["points_earned"] == 10
+    fav = {k: FAKE_PHARMACIES[0][k] for k in ("id", "name", "latitude", "longitude", "address", "opening_hours")}
+    assert client.post("/api/pharmacies/favorites", headers=h, json=fav).status_code == 201
+    assert client.post("/api/pharmacies/favorites", headers=h, json=fav).status_code == 201  # tidak dobel
+    favs = client.get("/api/pharmacies/favorites", headers=h).json()
+    assert len(favs) == 1 and favs[0]["is_favorite"] and favs[0]["distance_km"] is not None
+    assert client.get("/api/pharmacies/nearby", headers=h).json()["items"][0]["is_favorite"] is True
+    assert client.delete("/api/pharmacies/favorites/node-1", headers=h).status_code == 204
+    assert client.delete("/api/pharmacies/favorites/node-1", headers=h).status_code == 404
+
+
+def test_nearby_without_location_is_400(client):
+    assert client.get("/api/pharmacies/nearby", headers=login(client)).status_code == 400
+
+
+def test_pharmacy_source_down_is_503(client, monkeypatch):
+    h = with_profile(client)
+
+    def boom(*a, **k):
+        raise pharmacy.PharmacyUnavailable("down")
+
+    monkeypatch.setattr(pharmacy, "nearby", boom)
+    assert client.get("/api/pharmacies/nearby", headers=h).status_code == 503
+
+
+def test_public_pharmacies_needs_api_key(client):
+    url = "/api/public/pharmacies?lat=-6.89&lon=107.61"
+    assert client.get(url).status_code == 401
+    assert len(client.get(url, headers={"X-API-Key": "kunci-uji"}).json()["items"]) == 2
+
+
+# ---------- kondisi ----------
+def test_wellbeing_not_connected_still_shows_sleep(client):
+    r = client.get("/api/wellbeing", headers=with_profile(client)).json()
+    assert r["teduh"]["status"] == "not_connected"
+    assert r["tidurku"] == {"status": "ok", "city": "Bandung", "average_score": 71, "sample_size": 12}
+
+
+def test_link_teduh_then_wellbeing(client):
+    h = with_profile(client)
+    assert client.put("/api/integrations/teduh", headers=h, json={"code": "bukan-uuid"}).status_code == 400
+    link = client.put("/api/integrations/teduh", headers=h, json={"code": TEDUH_CODE}).json()
+    assert link == {"connected": True, "verified": True}
+    r = client.get("/api/wellbeing", headers=h).json()
+    assert r["teduh"]["status"] == "connected" and r["teduh"]["mood_label"] == "Biasa"
+    assert r["points_earned"] == 10 and r["support_url"].startswith("https://")
+    assert client.get("/api/integrations", headers=h).json()["teduh_connected"] is True
+
+
+def test_teduh_403_removes_code(client, monkeypatch):
+    h = with_profile(client)
+    client.put("/api/integrations/teduh", headers=h, json={"code": TEDUH_CODE})
+
+    def revoked(code):
+        raise partners.ConsentRevoked("teduh")
+
+    monkeypatch.setattr(partners, "teduh_summary", revoked)
+    assert client.get("/api/wellbeing", headers=h).json()["teduh"]["status"] == "consent_revoked"
+    assert client.get("/api/integrations", headers=h).json()["teduh_connected"] is False
+
+
+def test_partners_down_do_not_break_wellbeing(client, monkeypatch):
+    h = with_profile(client)
+    client.put("/api/integrations/teduh", headers=h, json={"code": TEDUH_CODE})
+
+    def down(*a, **k):
+        raise partners.PartnerUnavailable("mati")
+
+    monkeypatch.setattr(partners, "teduh_summary", down)
+    monkeypatch.setattr(partners, "tidurku_city", down)
+    r = client.get("/api/wellbeing", headers=h)
+    assert r.status_code == 200
+    assert r.json()["teduh"]["status"] == "unavailable" and r.json()["tidurku"]["status"] == "unavailable"
+
+
+def test_unlink_teduh(client):
+    h = with_profile(client)
+    client.put("/api/integrations/teduh", headers=h, json={"code": TEDUH_CODE})
+    assert client.delete("/api/integrations/teduh", headers=h).status_code == 204
+    assert client.get("/api/integrations", headers=h).json()["teduh_connected"] is False
