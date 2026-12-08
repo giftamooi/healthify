@@ -27,6 +27,7 @@ export const api = {
   addMedicine: (token, med) => request('/medicines', { method: 'POST', body: med, token }),
   deleteMedicine: (token, id) => request(`/medicines/${id}`, { method: 'DELETE', token }),
   logIntake: (token, id) => request(`/medicines/${id}/intakes`, { method: 'POST', token }),
+  searchMedicineCatalog: (token, q) => request(`/medicine-catalog?${qs({ q, limit: 6 })}`, { token }),
   // risiko
   getReadiness: (token) => request('/readiness', { token }),
   // misi

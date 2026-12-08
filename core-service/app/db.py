@@ -66,13 +66,15 @@ def init_db() -> None:
     conn = sqlite3.connect(path)
     conn.execute("PRAGMA journal_mode=WAL")  # baca & tulis bersamaan tanpa saling kunci
     conn.executescript(SCHEMA)
-    # Migrasi kecil untuk database lama: kolom kota (dipakai TidurKu)
+    # Migrasi kecil untuk database lama
     cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
     if "city" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN city TEXT")
+    med_cols = {r[1] for r in conn.execute("PRAGMA table_info(medicines)")}
+    if "unit" not in med_cols:
+        conn.execute("ALTER TABLE medicines ADD COLUMN unit TEXT")
     conn.commit()
     conn.close()
-
 
 def get_db():
     """Dependency FastAPI: satu koneksi per request, selalu ditutup."""

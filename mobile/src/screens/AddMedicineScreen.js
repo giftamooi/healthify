@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { Button, Header, Icon, Screen, TextField } from '../components/ui';
 import Kapsi from '../components/Kapsi';
+import MedicinePicker from '../components/MedicinePicker';
 import { api } from '../api/ApiService';
 import { useAuth } from '../context/AuthContext';
 import { colors, font, text } from '../theme';
@@ -10,7 +11,7 @@ import { setFlash } from '../utils/flash';
 
 export default function AddMedicineScreen({ navigation }) {
   const { token } = useAuth();
-  const [form, setForm] = useState({ name: '', dose: '', perDay: 1, stock: '' });
+  const [form, setForm] = useState({ name: '', unit: null, medForm: null, dose: '', perDay: 1, stock: '' });
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -29,6 +30,7 @@ export default function AddMedicineScreen({ navigation }) {
       const name = form.name.trim();
       const res = await api.addMedicine(token, {
         name,
+        unit: form.unit,
         dose_per_intake: toNumber(form.dose),
         intakes_per_day: form.perDay,
         stock_units: toNumber(form.stock),
@@ -48,9 +50,10 @@ export default function AddMedicineScreen({ navigation }) {
           <Header title="Tambah obat" subtitle="Kapsi bantu hitung sisa stok." onBack={() => navigation.goBack()}
             right={<Kapsi size={76} pose="clipboard" />} />
           <View style={{ flex: 1, paddingHorizontal: 20, paddingTop: 4, paddingBottom: 24, gap: 14 }}>
-            <TextField label="Nama obat" placeholder="contoh: Salbutamol" value={form.name} onChangeText={set('name')} error={errors.name} />
+            <MedicinePicker value={form.name} form={form.medForm} error={errors.name}
+              onChange={(m) => setForm((f) => ({ ...f, name: m.name, unit: m.unit, medForm: m.form }))} />
             <TextField label="Dosis per minum" placeholder="contoh: 1" keyboardType="decimal-pad" value={form.dose}
-              onChangeText={set('dose')} error={errors.dose} help="Unit tiap kali minum (tablet, semprot, dll.)" />
+              onChangeText={set('dose')} error={errors.dose} help={form.unit ? `Berapa ${form.unit} tiap kali minum` : 'Unit tiap kali minum (tablet, semprot, dll.)'} />
             <View style={{ gap: 6 }}>
               <Text style={text.label}>Berapa kali sehari</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -64,12 +67,12 @@ export default function AddMedicineScreen({ navigation }) {
               {errors.perDay ? <Text style={text.error}>{errors.perDay}</Text> : null}
             </View>
             <TextField label="Stok saat ini" placeholder="contoh: 6" keyboardType="decimal-pad" value={form.stock}
-              onChangeText={set('stock')} error={errors.stock} help="Total unit yang kamu punya sekarang" />
+              onChangeText={set('stock')} error={errors.stock} help={`Total ${form.unit || 'unit'} yang kamu punya sekarang`} />
             {days != null ? (
               <View style={{ padding: 12, paddingHorizontal: 14, borderRadius: 16, backgroundColor: colors.mint, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
                 <Icon name="info" size={20} color={colors.primary} />
                 <Text style={{ flex: 1, fontFamily: font.bold, fontSize: 14, lineHeight: 19, color: colors.primaryDark }}>
-                  Dengan {form.perDay}× sehari, stok {form.stock} unit cukup untuk ±{formatDays(days)} hari.
+                  Dengan {form.perDay}× sehari, stok {form.stock} {form.unit || 'unit'} cukup untuk ±{formatDays(days)} hari.
                 </Text>
               </View>
             ) : null}

@@ -154,7 +154,7 @@ function MedicineCard({ med, onTake, onDelete, busy }) {
               </View>
             ) : null}
           </View>
-          <Text style={text.help}>{formatDays(med.dose_per_intake)} dosis × {med.intakes_per_day}/hari · stok {formatDays(med.stock_units)}</Text>
+          <Text style={text.help}>{formatDays(med.dose_per_intake)} {med.unit || 'dosis'} × {med.intakes_per_day}/hari · stok {formatDays(med.stock_units)}</Text>
         </View>
         <Pressable onPress={onDelete} accessibilityRole="button" accessibilityLabel={`Hapus ${med.name}`} hitSlop={6}
           style={{ width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' }}>

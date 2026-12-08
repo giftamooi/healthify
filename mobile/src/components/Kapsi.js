@@ -116,18 +116,18 @@ export default function Kapsi({ size = 120, pose = 'wave', label = 'Kapsi, masko
 }
 
 // Latar bukit (dipakai splash, login, kartu risiko, profil)
-export function Hills({ height = 200, sky = colors.mint }) {
+export function Hills({ sky = colors.mint }) {
   return (
-    <Svg width="100%" height={height} viewBox={`0 0 390 ${height}`} preserveAspectRatio="none"
-      style={{ position: 'absolute', left: 0, top: 0 }} pointerEvents="none">
-      <Rect width={390} height={height} fill={sky} />
-      <Ellipse cx={80} cy={height} rx={220} ry={height * 0.42} fill={colors.meadow} />
-      <Ellipse cx={330} cy={height + 10} rx={220} ry={height * 0.36} fill={colors.hill} />
-      <Circle cx={40} cy={height * 0.8} r={4} fill="#fff" />
-      <Circle cx={48} cy={height * 0.83} r={3} fill={colors.sun} />
-      <Circle cx={350} cy={height * 0.86} r={4} fill="#fff" />
-      <Circle cx={300} cy={height * 0.92} r={3} fill={colors.blush} />
-      <Path d="M330 40l3-7 3 7-7-3h7zM60 30l2-5 2 5-5-2h5z" fill="#fff" />
-    </Svg>
+    <View style={StyleSheet.absoluteFill} pointerEvents="none">
+      <Svg width="100%" height="100%" viewBox="0 0 390 200" preserveAspectRatio="none">
+        <Rect width={390} height={200} fill={sky} />
+        <Ellipse cx={80} cy={200} rx={220} ry={84} fill={colors.meadow} />
+        <Ellipse cx={330} cy={210} rx={220} ry={72} fill={colors.hill} />
+        <Circle cx={40} cy={160} r={4} fill="#fff" />
+        <Circle cx={48} cy={166} r={3} fill={colors.sun} />
+        <Circle cx={350} cy={172} r={4} fill="#fff" />
+        <Circle cx={300} cy={184} r={3} fill={colors.blush} />
+      </Svg>
+    </View>
   );
 }

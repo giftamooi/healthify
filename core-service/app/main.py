@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import domain, partners, pharmacy, weather
+from . import catalog, domain, partners, pharmacy, weather
 from .db import get_db, init_db
 from .docs import docs_page
 from .security import (
@@ -127,6 +127,7 @@ class MedicineIn(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [
         {"name": "Salbutamol", "dose_per_intake": 1, "intakes_per_day": 2, "stock_units": 6}]})
     name: str = Field(min_length=1, max_length=100)
+    unit: str | None = Field(default=None, max_length=20, description="Satuan hitung: tablet, kapsul, semprot, ml, sachet (opsional)")
     dose_per_intake: float = Field(gt=0, description="Unit tiap kali minum")
     intakes_per_day: int = Field(ge=1, le=12, description="Berapa kali sehari")
     stock_units: float = Field(ge=0, description="Total unit yang dimiliki sekarang")
@@ -140,6 +141,10 @@ class MedicineOut(MedicineIn):
 class MedicineCreated(MedicineOut):
     points_earned: int = 0
 
+class CatalogItem(BaseModel):
+    name: str = Field(examples=["Salbutamol"])
+    form: str = Field(examples=["Inhaler"], description="Bentuk sediaan")
+    unit: str = Field(examples=["semprot"], description="Satuan hitung untuk stok dan dosis")
 
 class IntakeOut(BaseModel):
     medicine_id: int
@@ -406,14 +411,22 @@ def list_medicines(user=Depends(current_user), db=Depends(get_db)):
              response_model=MedicineCreated, responses=errors(401))
 def add_medicine(body: MedicineIn, user=Depends(current_user), db=Depends(get_db)):
     cur = db.execute(
-        "INSERT INTO medicines (user_id, name, dose_per_intake, intakes_per_day, stock_units) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (user["id"], body.name, body.dose_per_intake, body.intakes_per_day, body.stock_units),
-    )
+        "INSERT INTO medicines (user_id, name, unit, dose_per_intake, intakes_per_day, stock_units) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (user["id"], body.name, body.unit, body.dose_per_intake, body.intakes_per_day, body.stock_units),    )
     db.commit()
     points = record_activity(db, user["id"], "medicine_added")
     return {**_with_days({"id": cur.lastrowid, **body.model_dump()}), "points_earned": points}
 
+@router.get("/medicine-catalog", tags=["obat"], summary="Cari nama obat",
+            description="Untuk dropdown di form Tambah obat. Hanya nama, bentuk, dan satuan; tidak ada dosis anjuran.",
+            response_model=list[CatalogItem], responses=errors(401))
+def medicine_catalog(
+    q: str = Query(min_length=1, max_length=50, examples=["salb"]),
+    limit: int = Query(8, ge=1, le=20),
+    _user=Depends(current_user),
+):
+    return catalog.search(q, limit)
 
 @router.delete("/medicines/{medicine_id}", status_code=204, tags=["obat"], summary="Hapus obat",
                responses=errors(401, 404))

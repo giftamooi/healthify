@@ -182,3 +182,10 @@ def test_unlink_teduh(client):
     client.put("/api/integrations/teduh", headers=h, json={"code": TEDUH_CODE})
     assert client.delete("/api/integrations/teduh", headers=h).status_code == 204
     assert client.get("/api/integrations", headers=h).json()["teduh_connected"] is False
+
+def test_medicine_catalog_search_and_unit_saved(client):
+    h = login(client)
+    assert client.get("/api/medicine-catalog?q=salb", headers=h).json()[0] == {"name": "Salbutamol", "form": "Inhaler", "unit": "semprot"}
+    assert client.get("/api/medicine-catalog?q=zzz", headers=h).json() == []
+    med = client.post("/api/medicines", headers=h, json={"name": "Salbutamol", "unit": "semprot", "dose_per_intake": 1, "intakes_per_day": 2, "stock_units": 6}).json()
+    assert med["unit"] == "semprot"
