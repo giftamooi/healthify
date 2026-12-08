@@ -1,63 +1,67 @@
-
 import { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, ActivityIndicator, StyleSheet } from 'react-native';
-import { api } from '../api/ApiService';
+import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
+import { Button, TextField } from '../components/ui';
+import Kapsi, { Hills } from '../components/Kapsi';
 import { useAuth } from '../context/AuthContext';
+import { colors, font, text } from '../theme';
+import { hasErrors, validateLogin } from '../utils/validation';
 
-export default function LoginScreen() {
-  const { setToken } = useAuth();
+// Bagian atas layar masuk/daftar: bukit + Kapsi, lembar putih di bawahnya
+export function AuthLayout({ sceneHeight, pose, kapsiSize, children }) {
+  return (
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.white }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled" bounces={false}>
+        <View style={{ height: sceneHeight, alignItems: 'center', justifyContent: 'flex-end', overflow: 'hidden' }}>
+          <Hills height={sceneHeight} />
+          <View style={{ marginBottom: 18 }}><Kapsi size={kapsiSize} pose={pose} /></View>
+        </View>
+        <View style={{ flex: 1, marginTop: -28, backgroundColor: colors.white, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 24, paddingTop: 28, paddingBottom: 32, gap: 16 }}>
+          {children}
+        </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+export default function LoginScreen({ navigation }) {
+  const { signIn } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
+  const [errors, setErrors] = useState({});
+  const [formError, setFormError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const validate = () => {
-    if (!email.trim()) return 'Email wajib diisi';
-    if (!/^\S+@\S+\.\S+$/.test(email)) return 'Format email tidak valid';
-    if (password.length < 8) return 'Password minimal 8 karakter';
-    return '';
-  };
-
-  const handleLogin = async () => {
-    const msg = validate();
-    if (msg) return setError(msg);
-    setError('');
+  const submit = async () => {
+    const e = validateLogin({ email, password });
+    setErrors(e);
+    setFormError('');
+    if (hasErrors(e)) return;
     setLoading(true);
     try {
-      const data = await api.login(email.trim(), password);
-      setToken(data.access_token);
-    } catch (e) {
-      setError(e.message);
-    } finally {
+      await signIn(email.trim(), password);
+    } catch (err) {
+      setFormError(err.message);
       setLoading(false);
     }
   };
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Healthify</Text>
-      <Text style={styles.subtitle}>Siap hadapi musim rawan sakit</Text>
-
-      <TextInput style={styles.input} placeholder="Email" autoCapitalize="none"
-        keyboardType="email-address" value={email} onChangeText={setEmail} />
-      <TextInput style={styles.input} placeholder="Password" secureTextEntry
-        value={password} onChangeText={setPassword} />
-
-      {error ? <Text style={styles.error}>{error}</Text> : null}
-
-      <TouchableOpacity style={styles.button} onPress={handleLogin} disabled={loading}>
-        {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Masuk</Text>}
-      </TouchableOpacity>
-    </View>
+    <AuthLayout sceneHeight={300} pose="wave" kapsiSize={130}>
+      <View>
+        <Text style={text.h1}>Masuk</Text>
+        <Text style={[text.sub, { marginTop: 4 }]}>Kapsi sudah menunggumu.</Text>
+      </View>
+      <TextField label="Email" placeholder="nama@email.com" autoCapitalize="none" keyboardType="email-address"
+        autoComplete="email" value={email} onChangeText={setEmail} error={errors.email} />
+      <TextField label="Password" placeholder="Minimal 8 karakter" secureTextEntry autoComplete="password"
+        value={password} onChangeText={setPassword} error={errors.password} onSubmitEditing={submit} />
+      {formError ? <Text style={text.error}>{formError}</Text> : null}
+      <Button title="Masuk" onPress={submit} loading={loading} style={{ marginTop: 6 }} />
+      <View style={{ flex: 1, minHeight: 16 }} />
+      <Text style={[text.sub, { textAlign: 'center' }]}>
+        Belum punya akun?{' '}
+        <Text style={{ fontFamily: font.black, color: colors.primary }} onPress={() => navigation.navigate('Register')}>Daftar</Text>
+      </Text>
+    </AuthLayout>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { flex: 1, justifyContent: 'center', padding: 24, backgroundColor: '#f4faf7' },
-  title: { fontSize: 32, fontWeight: 'bold', color: '#2e7d5b', textAlign: 'center' },
-  subtitle: { textAlign: 'center', color: '#555', marginBottom: 32 },
-  input: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#ccc', borderRadius: 8, padding: 12, marginBottom: 12 },
-  error: { color: '#c0392b', marginBottom: 12 },
-  button: { backgroundColor: '#2e7d5b', padding: 14, borderRadius: 8, alignItems: 'center' },
-  buttonText: { color: '#fff', fontWeight: 'bold', fontSize: 16 },
-});
