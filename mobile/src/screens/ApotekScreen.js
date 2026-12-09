@@ -14,6 +14,7 @@ export default function ApotekScreen({ navigation }) {
   const { token } = useAuth();
   const [tab, setTab] = useState('near');
   const [nearby, setNearby] = useState(null);
+  const [usedRadius, setUsedRadius] = useState(RADIUS_M); // bisa diperluas server sampai 10 km
   const [favs, setFavs] = useState([]);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -28,6 +29,7 @@ export default function ApotekScreen({ navigation }) {
     try {
       const r = await api.getNearbyPharmacies(token, RADIUS_M);
       setNearby(r.items);
+      setUsedRadius(r.radius_m || RADIUS_M);
       if (r.points_earned) setToast({ message: 'Misi cek apotek selesai', points: r.points_earned });
     } catch (e) {
       setError(e);
@@ -77,7 +79,7 @@ export default function ApotekScreen({ navigation }) {
         actionLabel="Coba lagi" actionIcon="refresh-cw" onAction={() => { setLoading(true); load(); }}
         linkLabel="Lihat favorit" onLink={() => setTab('fav')} />;
     } else if (items.length === 0) {
-      empty = <StateCard pose="map" title="Belum ada apotek tercatat" message={`Tidak ada apotek di OpenStreetMap dalam radius ${RADIUS_M / 1000} km dari lokasimu.`} />;
+      empty = <StateCard pose="map" title="Belum ada apotek tercatat" message={`Tidak ada apotek di OpenStreetMap dalam radius ${usedRadius / 1000} km dari lokasimu.`} />;
     }
   } else if (items.length === 0) {
     empty = <KapsiTip pose="wave" size={76} text="Ketuk bintang di tab Terdekat untuk menyimpan apotek langgananmu." />;
@@ -85,7 +87,9 @@ export default function ApotekScreen({ navigation }) {
 
   return (
     <Screen>
-      <Header title="Apotek" subtitle={`Radius ${RADIUS_M / 1000} km dari lokasimu`} />
+      <Header title="Apotek" subtitle={usedRadius > RADIUS_M && tab === 'near' && items.length
+        ? `Tidak ada dalam ${RADIUS_M / 1000} km, ini yang terdekat`
+        : `Radius ${usedRadius / 1000} km dari lokasimu`} />
       <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 20, paddingBottom: 12 }}>
         <Chip label="Terdekat" icon="navigation" selected={tab === 'near'} onPress={() => setTab('near')} />
         <Chip label={`Favorit (${favs.length})`} icon="star" selected={tab === 'fav'} onPress={() => setTab('fav')} />

@@ -80,3 +80,20 @@ def test_empty_result_is_cached_only_briefly(monkeypatch):
     left = pharmacy.CACHE_TTL_SECONDS - (pharmacy.time.time() - saved_at)
     assert left <= pharmacy.EMPTY_TTL_SECONDS + 1
     pharmacy._cache.clear()
+
+
+def test_nearest_widens_to_10_km_when_radius_empty(monkeypatch):
+    calls = []
+
+    def fake_nearby(lat, lon, radius_m):
+        calls.append(radius_m)
+        return [] if radius_m == 3000 else [{"id": "node-1", "name": "Jauh", "distance_km": 6.2}]
+
+    monkeypatch.setattr(pharmacy, "nearby", fake_nearby)
+    items, used = pharmacy.nearest(-6.89, 107.61, 3000)
+    assert calls == [3000, 10000] and used == 10000 and items[0]["name"] == "Jauh"
+
+
+def test_nearest_keeps_radius_when_found(monkeypatch):
+    monkeypatch.setattr(pharmacy, "nearby", lambda lat, lon, r: [{"id": "node-1"}])
+    assert pharmacy.nearest(-6.89, 107.61, 3000) == ([{"id": "node-1"}], 3000)

@@ -10,8 +10,11 @@ import httpx
 
 MIRRORS = [
     "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ]
+FALLBACK_RADIUS_M = 10000  # bila radius awal kosong, cari yang terdekat sampai 10 km
 USER_AGENT = "TugasBesar-TST/1.0 (kelompok-healthify)"
 CACHE_TTL_SECONDS = 3600
 EMPTY_TTL_SECONDS = 300
@@ -97,3 +100,12 @@ def nearby(lat: float, lon: float, radius_m: int = 3000) -> list[dict]:
         _cache[key] = (time.time() if result else time.time() - CACHE_TTL_SECONDS + EMPTY_TTL_SECONDS, result)
         return result
     raise PharmacyUnavailable(last_error)
+
+
+def nearest(lat: float, lon: float, radius_m: int = 3000) -> tuple[list[dict], int]:
+    """Apotek dalam radius. Bila kosong, perluas sampai 10 km supaya tetap ada yang terdekat.
+    Mengembalikan (daftar apotek, radius yang akhirnya dipakai)."""
+    items = nearby(lat, lon, radius_m)
+    if items or radius_m >= FALLBACK_RADIUS_M:
+        return items, radius_m
+    return nearby(lat, lon, FALLBACK_RADIUS_M), FALLBACK_RADIUS_M

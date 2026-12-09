@@ -257,7 +257,7 @@ class PharmacyOut(BaseModel):
 
 class PharmacyListOut(BaseModel):
     attribution: str
-    radius_m: int
+    radius_m: int = Field(description="Radius yang dipakai. Lebih besar dari permintaan bila pencarian diperluas")
     items: list[PharmacyOut]
     points_earned: int = 0
 
@@ -341,9 +341,10 @@ def _weather_or_503(lat: float, lon: float):
         raise HTTPException(503, "Data cuaca sementara tidak tersedia, coba lagi nanti")
 
 
-def _pharmacies_or_503(lat: float, lon: float, radius_m: int):
+def _pharmacies_or_503(lat: float, lon: float, radius_m: int) -> tuple[list[dict], int]:
+    """(apotek, radius yang dipakai). Bila radius awal kosong, diperluas sampai 10 km."""
     try:
-        return pharmacy.nearby(lat, lon, radius_m)
+        return pharmacy.nearest(lat, lon, radius_m)
     except pharmacy.PharmacyUnavailable:
         raise HTTPException(503, "Data apotek (OpenStreetMap) sementara tidak tersedia, coba lagi nanti")
 
@@ -703,7 +704,8 @@ def _favorite_ids(db, user_id: int) -> set[str]:
 
 
 @router.get("/pharmacies/nearby", tags=["apotek"], summary="Apotek terdekat",
-            description="Memakai lokasi profil, atau `lat`/`lon` bila diisi. Hasil diurutkan dari yang terdekat (maks 20).",
+            description="Memakai lokasi profil, atau `lat`/`lon` bila diisi. Hasil diurutkan dari yang terdekat (maks 20). "
+                        "Bila tidak ada apotek dalam radius, pencarian diperluas sampai 10 km dan `radius_m` berisi radius yang dipakai.",
             response_model=PharmacyListOut, responses=errors(400, 401, 503))
 def pharmacies_nearby(
     lat: float | None = Query(None, ge=-90, le=90),
@@ -713,11 +715,11 @@ def pharmacies_nearby(
     db=Depends(get_db),
 ):
     la, lo = _location(user, lat, lon)
-    items = _pharmacies_or_503(la, lo, radius_m)
+    items, used = _pharmacies_or_503(la, lo, radius_m)
     favs = _favorite_ids(db, user["id"])
     return {
         "attribution": pharmacy.ATTRIBUTION,
-        "radius_m": radius_m,
+        "radius_m": used,
         "items": [{**p, "is_favorite": p["id"] in favs} for p in items],
         "points_earned": record_activity(db, user["id"], "pharmacy_check"),
     }
@@ -908,7 +910,8 @@ def public_pharmacies(
     _key: str = Depends(require_api_key),
 ):
     """Data apotek OpenStreetMap untuk kelompok lain (butuh header X-API-Key). Tampilkan atribusinya."""
-    return {"attribution": pharmacy.ATTRIBUTION, "radius_m": radius_m, "items": _pharmacies_or_503(lat, lon, radius_m)}
+    items, used = _pharmacies_or_503(lat, lon, radius_m)
+    return {"attribution": pharmacy.ATTRIBUTION, "radius_m": used, "items": items}
 
 
 app.include_router(router)
