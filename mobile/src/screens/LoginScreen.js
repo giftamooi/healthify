@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
 import { Button, TextField } from '../components/ui';
 import Kapsi, { Hills } from '../components/Kapsi';
@@ -20,6 +20,60 @@ export function AuthLayout({ sceneHeight, pose, kapsiSize, children }) {
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
+  );
+}
+
+// Masuk lewat akun bersama: token jaminan dari Teduh/TidurKu (lewat tautan atau ditempel manual)
+function FederatedLogin() {
+  const { signInFederated, pendingAssertion } = useAuth();
+  const [open, setOpen] = useState(false);
+  const [assertion, setAssertion] = useState('');
+  const [password, setPassword] = useState('');
+  const [needsPassword, setNeedsPassword] = useState(false);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const submit = async (tok = assertion, pw = password) => {
+    if (!tok.trim()) { setError('Tempel token dari Teduh atau TidurKu'); return; }
+    setError('');
+    setLoading(true);
+    try {
+      await signInFederated(tok.trim(), needsPassword ? pw : undefined);
+    } catch (e) {
+      if (e.code === 'LINK_REQUIRES_PASSWORD') {
+        setNeedsPassword(true);
+        setError(needsPassword ? 'Kata sandi salah' : 'Akun Healthify dengan email ini sudah ada. Masukkan kata sandi Healthify sekali untuk menyambungkan.');
+      } else {
+        setError(e.message);
+      }
+      setLoading(false);
+    }
+  };
+
+  // dibuka dari tautan healthify://federated?token=... -> langsung ditukar
+  useEffect(() => {
+    if (!pendingAssertion) return;
+    setOpen(true);
+    setAssertion(pendingAssertion);
+    submit(pendingAssertion, '');
+  }, [pendingAssertion]);
+
+  if (!open) {
+    return <Button title="Masuk lewat Teduh / TidurKu" icon="link" variant="secondary" height={50} onPress={() => setOpen(true)} />;
+  }
+  return (
+    <View style={{ gap: 12, padding: 14, borderRadius: 18, borderWidth: 1.5, borderColor: colors.line, backgroundColor: colors.bg }}>
+      <Text style={text.label}>Masuk lewat akun bersama</Text>
+      <Text style={text.help}>Dari Teduh atau TidurKu, pilih "Buka Healthify". Atau tempel token jaminan di sini (berlaku 2 menit).</Text>
+      <TextField label="Token jaminan" placeholder="eyJhbGciOiJFZERTQSIs…" autoCapitalize="none" autoCorrect={false}
+        value={assertion} onChangeText={setAssertion} multiline />
+      {needsPassword ? (
+        <TextField label="Kata sandi Healthify" placeholder="Hanya sekali, untuk menyambungkan" secureTextEntry
+          value={password} onChangeText={setPassword} />
+      ) : null}
+      {error ? <Text style={text.error}>{error}</Text> : null}
+      <Button title={needsPassword ? 'Sambungkan & masuk' : 'Masuk'} icon="log-in" onPress={() => submit()} loading={loading} height={50} />
+    </View>
   );
 }
 
@@ -57,6 +111,7 @@ export default function LoginScreen({ navigation }) {
         value={password} onChangeText={setPassword} error={errors.password} onSubmitEditing={submit} />
       {formError ? <Text style={text.error}>{formError}</Text> : null}
       <Button title="Masuk" onPress={submit} loading={loading} style={{ marginTop: 6 }} />
+      <FederatedLogin />
       <View style={{ flex: 1, minHeight: 16 }} />
       <Text style={[text.sub, { textAlign: 'center' }]}>
         Belum punya akun?{' '}

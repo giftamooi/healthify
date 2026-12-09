@@ -87,6 +87,15 @@ Kalau mau coba endpoint yang butuh login, pakai akun uji ini:
 | GET    | `/api/wellbeing`             | JWT     | mood (Teduh), tidur (TidurKu), efek obat    |
 | GET    | `/api/readiness`             | JWT     | skor risiko + saran stok (fitur utama)      |
 | GET    | `/api/public/risk?lat=&lon=` | API key | skor risiko per lokasi, untuk kelompok lain |
+| GET    | `/api/.well-known/jwks.json` | -       | kunci publik Healthify untuk akun bersama   |
+| POST   | `/api/auth/federation-token` | JWT     | terbitkan token jaminan untuk Teduh/TidurKu |
+| POST   | `/api/auth/federated`        | token jaminan | tukar token jaminan dengan token Healthify |
+| DELETE | `/api/auth/federation/link`  | JWT     | putuskan tautan akun Teduh/TidurKu          |
+| GET    | `/api/auth/federation`       | JWT     | status verifikasi email, izin, dan tautan   |
+| PUT/DELETE | `/api/auth/federation/consents/{app}` | JWT | izinkan atau cabut "Tautkan ke Teduh/TidurKu" |
+| POST   | `/api/auth/email/verify/request` | JWT | kirim kode verifikasi email (maks 3 per jam) |
+| POST   | `/api/auth/email/verify`     | - / JWT | verifikasi email dengan token tautan atau kode 6 angka |
+| POST   | `/api/auth/password`         | JWT     | atur atau ganti kata sandi                  |
 
 Kode status yang mungkin keluar:
 
@@ -200,6 +209,37 @@ Pesannya hanya mengajak bertanya ke dokter atau apoteker, tidak pernah menyuruh 
 
 Batasnya memakai jadwal yang diisi pengguna dari resep atau label, bukan dosis maksimal medis. Healthify bukan alat diagnosis atau resep.
 
+## Akun Bersama (Teduh, Healthify, TidurKu)
+
+Mengikuti dokumen "Kesepakatan Akun Bersama" yang disepakati tiga kelompok. Pengguna cukup login di satu aplikasi, lalu bisa masuk ke dua aplikasi lain tanpa mengetik email dan kata sandi lagi. Kata sandi tidak pernah dikirim antar aplikasi.
+
+Alurnya, contoh dari Healthify ke Teduh:
+
+1. Pengguna menyalakan "Tautkan ke Teduh" di Healthify (Profil, Akun bersama).
+2. Aplikasi meminta token jaminan ke `POST /api/auth/federation-token` dengan `{"audience": "teduh"}`.
+3. Server Healthify menandatangani JWT EdDSA (Ed25519) yang berlaku 120 detik dan hanya sekali pakai.
+4. Token dikirim ke `POST /auth/federated` milik Teduh. Teduh memeriksanya dengan kunci publik kami di `/api/.well-known/jwks.json`.
+
+Arah sebaliknya, token dari Teduh atau TidurKu diterima di `POST /api/auth/federated`. Yang diperiksa: algoritma EdDSA, tanda tangan dari JWKS penerbit, `iss` (teduh atau tidurku), `aud` harus `healthify`, masa berlaku paling lama 120 detik dengan toleransi jam 60 detik, `jti` belum pernah dipakai (disimpan 5 menit), serta `email` dan `sub` yang sah. Endpoint ini dibatasi 10 permintaan per menit per IP dan per `sub`.
+
+Aturan menyambungkan akun:
+
+| Keadaan | Hasil |
+| ------- | ----- |
+| `iss` + `sub` sudah tertaut | langsung dapat token Healthify |
+| belum ada akun dengan email itu | akun baru dibuat tanpa kata sandi (`created: true`) |
+| ada akun, email terverifikasi di kedua sisi | tersambung otomatis |
+| ada akun, email belum terverifikasi | `409 LINK_REQUIRES_PASSWORD`, kirim ulang token yang sama bersama `password` Healthify |
+| akun sudah tertaut ke `sub` lain dari penerbit yang sama | `409 LINK_CONFLICT` |
+
+Galat di endpoint akun bersama berbentuk `{"error": {"code", "message", "details"}}`, misalnya `TOKEN_INVALID`, `TOKEN_REPLAYED`, `NOT_LINKED`, `RATE_LIMITED`, dan `ISSUER_UNAVAILABLE`.
+
+Verifikasi email memakai kode 6 angka (diketik di aplikasi) atau tautan di email. Yang disimpan hanya hash-nya, berlaku 24 jam, sekali pakai, dan kode hangus setelah 5 kali salah. Bila `SMTP_USER` dan `SMTP_PASSWORD` belum diisi, kode dicetak di log server (`docker compose logs core-service`) supaya tetap bisa diuji.
+
+Di aplikasi mobile, bagian ini ada di Profil, Akun bersama: verifikasi email, atur kata sandi untuk akun yang dibuat lewat federasi, izin "Tautkan ke Teduh/TidurKu", dan daftar akun yang tersambung. Layar Masuk juga punya pilihan "Masuk lewat Teduh / TidurKu", dan aplikasi menerima tautan `healthify://federated?token=...`.
+
+Yang belum dikerjakan: pemberitahuan ke Teduh dan TidurKu saat akun dihapus, karena Healthify belum punya fitur hapus akun.
+
 ## Menjalankan Sendiri
 
 Butuh Docker dan Docker Compose.
@@ -216,6 +256,8 @@ Isi `.env`:
 - `API_KEYS`: API key untuk kelompok lain, dipisah koma kalau lebih dari satu
 - `DB_PATH`: biarkan `/data/healthify.db`
 - `TUNNEL_TOKEN` dan `COMPOSE_PROFILES=tunnel`: hanya diisi di STB
+- `FEDERATION_KID` dan `FEDERATION_PRIVATE_KEY`: kunci akun bersama, dibuat dengan `docker compose exec core-service python -m app.federation genkey`
+- `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM`: untuk mengirim email verifikasi (misalnya Gmail dengan App Password). Boleh dikosongkan, kode akan muncul di log
 
 Lalu jalankan:
 

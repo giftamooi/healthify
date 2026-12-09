@@ -39,6 +39,7 @@
           "locationWhenInUsePermission": "Lokasi dipakai untuk menghitung skor risiko cuaca dan mencari apotek terdekat."
         }
       ]
-    ]
+    ],
+    "scheme": "healthify"
   }
 }

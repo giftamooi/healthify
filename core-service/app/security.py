@@ -29,7 +29,14 @@ def hash_password(password: str) -> str:
     return f"{salt.hex()}${digest.hex()}"
 
 
+def has_password(user) -> bool:
+    """Akun yang lahir lewat federasi disimpan dengan password_hash kosong."""
+    return bool(user["password_hash"])
+
+
 def verify_password(password: str, stored: str) -> bool:
+    if not stored or "$" not in stored:
+        return False
     salt_hex, digest_hex = stored.split("$")
     digest = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt_hex), n=2**14, r=8, p=1)
     return hmac.compare_digest(digest.hex(), digest_hex)
@@ -59,6 +66,15 @@ def current_user(
     if row is None:
         raise HTTPException(401, "Pengguna tidak ditemukan")
     return row
+
+
+def user_from_token(db, token: str):
+    """Seperti current_user, tetapi mengembalikan None bila token tidak sah."""
+    try:
+        payload = jwt.decode(token, _jwt_secret(), algorithms=[JWT_ALG])
+    except jwt.PyJWTError:
+        return None
+    return db.execute("SELECT * FROM users WHERE id = ?", (int(payload["sub"]),)).fetchone()
 
 
 # ---------- API key ----------

@@ -1,10 +1,11 @@
 // Helper fetch dengan timeout + jenis error yang jelas.
 // kind: 'network' (tidak ada koneksi), 'timeout', 'http' (server balas error), 'config'
 export class ApiError extends Error {
-  constructor(message, { status = 0, kind = 'http' } = {}) {
+  constructor(message, { status = 0, kind = 'http', code = null } = {}) {
     super(message);
     this.status = status;
     this.kind = kind;
+    this.code = code; // kode galat akun bersama, misalnya LINK_REQUIRES_PASSWORD
   }
 }
 
@@ -27,8 +28,11 @@ export async function fetchJson(url, { method = 'GET', headers = {}, body, timeo
   }
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    const msg = typeof data?.detail === 'string' ? data.detail : `Error ${res.status}`;
-    throw new ApiError(msg, { status: res.status, kind: 'http' });
+    // Backend Healthify: {"detail": "..."}. Endpoint akun bersama: {"error": {"code", "message"}}
+    const msg = typeof data?.detail === 'string' ? data.detail
+      : typeof data?.error?.message === 'string' ? data.error.message
+      : `Error ${res.status}`;
+    throw new ApiError(msg, { status: res.status, kind: 'http', code: data?.error?.code ?? null });
   }
   return data;
 }

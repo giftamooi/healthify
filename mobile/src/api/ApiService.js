@@ -4,6 +4,12 @@ import { fetchJson } from './http';
 // Teduh dan TidurKu dipanggil oleh server ini, jadi app tidak menyimpan API key kelompok lain.
 export const BASE_URL = 'https://healthify.stei.site/api';
 
+// Akun bersama: alamat dasar API Teduh dan TidurKu (sesuai dokumen kesepakatan)
+export const PARTNERS = {
+  teduh: { name: 'Teduh', baseUrl: 'https://teduh.stei.site/api' },
+  tidurku: { name: 'TidurKu', baseUrl: 'https://nomtan.stei.fun/api' },
+};
+
 function request(path, { method = 'GET', body, token, timeoutMs = 12000 } = {}) {
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
   return fetchJson(`${BASE_URL}${path}`, { method, body, headers, timeoutMs });
@@ -54,7 +60,34 @@ export const api = {
   getIntegrations: (token) => request('/integrations', { token }),
   linkTeduh: (token, code) => request('/integrations/teduh', { method: 'PUT', body: { code }, token, timeoutMs: 20000 }),
   unlinkTeduh: (token) => request('/integrations/teduh', { method: 'DELETE', token }),
+  // akun bersama (login bersama Teduh, Healthify, TidurKu)
+  getFederation: (token) => request('/auth/federation', { token }),
+  addConsent: (token, app) => request(`/auth/federation/consents/${app}`, { method: 'PUT', token }),
+  removeConsent: (token, app) => request(`/auth/federation/consents/${app}`, { method: 'DELETE', token }),
+  unlinkIdentity: (token, issuer) => request(`/auth/federation/link?${qs({ issuer })}`, { method: 'DELETE', token }),
+  federationToken: (token, audience) => request('/auth/federation-token', { method: 'POST', body: { audience }, token }),
+  // token jaminan dari Teduh/TidurKu -> token masuk Healthify
+  federatedLogin: (assertion, password) =>
+    request('/auth/federated', { method: 'POST', body: password ? { token: assertion, password } : { token: assertion } }),
+  requestEmailCode: (token) => request('/auth/email/verify/request', { method: 'POST', token }),
+  verifyEmailCode: (token, code) => request('/auth/email/verify', { method: 'POST', body: { code }, token }),
+  setPassword: (token, newPassword, currentPassword) =>
+    request('/auth/password', {
+      method: 'POST',
+      token,
+      body: currentPassword ? { new_password: newPassword, current_password: currentPassword } : { new_password: newPassword },
+    }),
+  // Kirim token jaminan Healthify ke server aplikasi tujuan (Teduh/TidurKu)
+  openPartner: (app, assertion) =>
+    fetchJson(`${PARTNERS[app].baseUrl}/auth/federated`, { method: 'POST', body: { token: assertion }, timeoutMs: 15000 }),
 };
+
+// Ambil token jaminan dari tautan, misalnya healthify://federated?token=... (atau exp://.../--/federated?token=... di Expo Go)
+export function federatedTokenFromUrl(url) {
+  if (!url || !/federated/.test(url)) return null;
+  const m = url.match(/[?&]token=([^&#]+)/);
+  return m ? decodeURIComponent(m[1]) : null;
+}
 
 // Backend menolak /readiness dan /pharmacies/nearby bila lokasi profil belum diisi
 export const isIncompleteProfile = (e) =>

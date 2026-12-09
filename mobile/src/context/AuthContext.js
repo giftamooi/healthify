@@ -8,14 +8,29 @@ export function AuthProvider({ children }) {
   const [email, setEmail] = useState('');
   const [needsSetup, setNeedsSetup] = useState(false);
 
-  const signIn = async (mail, password) => {
-    const data = await api.login(mail, password);
-    const tok = data.access_token;
+  // token jaminan dari tautan Teduh/TidurKu yang menunggu ditukar (layar Masuk memprosesnya)
+  const [pendingAssertion, setPendingAssertion] = useState(null);
+
+  const startSession = async (tok, mail) => {
     // lokasi belum diisi -> tampilkan layar Profil kesehatan dulu
     const profile = await api.getProfile(tok).catch(() => null);
     setNeedsSetup(!profile || profile.latitude == null);
-    setEmail(mail);
+    setEmail(profile?.email || mail);
     setToken(tok);
+  };
+
+  const signIn = async (mail, password) => {
+    const data = await api.login(mail, password);
+    await startSession(data.access_token, mail);
+  };
+
+  // Masuk lewat akun bersama: tukar token jaminan dari Teduh/TidurKu dengan token Healthify.
+  // Bila akun Healthify dengan email yang sama sudah ada, server meminta kata sandi sekali (409 LINK_REQUIRES_PASSWORD).
+  const signInFederated = async (assertion, password) => {
+    const data = await api.federatedLogin(assertion, password);
+    setPendingAssertion(null);
+    await startSession(data.accessToken, data.user?.email);
+    return data;
   };
 
   const signUp = async (mail, password) => {
@@ -30,7 +45,7 @@ export function AuthProvider({ children }) {
   };
 
   return (
-    <AuthContext.Provider value={{ token, email, needsSetup, signIn, signUp, finishSetup, logout }}>
+    <AuthContext.Provider value={{ token, email, needsSetup, signIn, signUp, signInFederated, pendingAssertion, setPendingAssertion, finishSetup, logout }}>
       {children}
     </AuthContext.Provider>
   );

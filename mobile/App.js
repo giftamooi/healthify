@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Linking, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -7,6 +7,7 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useFonts, Nunito_600SemiBold, Nunito_700Bold, Nunito_800ExtraBold, Nunito_900Black } from '@expo-google-fonts/nunito';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
+import { federatedTokenFromUrl } from './src/api/ApiService';
 import { Icon } from './src/components/ui';
 import { colors, font } from './src/theme';
 import SplashScreen from './src/screens/SplashScreen';
@@ -20,6 +21,7 @@ import ApotekScreen from './src/screens/ApotekScreen';
 import KondisiScreen from './src/screens/KondisiScreen';
 import HubungkanTeduhScreen from './src/screens/HubungkanTeduhScreen';
 import ProfileScreen from './src/screens/ProfileScreen';
+import AkunBersamaScreen from './src/screens/AkunBersamaScreen';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -55,6 +57,22 @@ function MainTabs() {
   );
 }
 
+// Tautan dari Teduh/TidurKu: healthify://federated?token=<token jaminan>
+// Token disimpan sementara; layar Masuk menukarnya dengan token Healthify.
+function FederatedLinkListener() {
+  const { token, setPendingAssertion } = useAuth();
+  useEffect(() => {
+    const handle = (url) => {
+      const assertion = federatedTokenFromUrl(url);
+      if (assertion && !token) setPendingAssertion(assertion);
+    };
+    Linking.getInitialURL().then(handle).catch(() => {});
+    const sub = Linking.addEventListener('url', ({ url }) => handle(url));
+    return () => sub.remove();
+  }, [token]);
+  return null;
+}
+
 // Belum masuk -> Login/Daftar. Lokasi belum diisi -> Profil kesehatan. Sisanya -> tab utama.
 function RootNavigator() {
   const { token, needsSetup } = useAuth();
@@ -73,6 +91,7 @@ function RootNavigator() {
           <Stack.Screen name="AddMedicine" component={AddMedicineScreen} />
           <Stack.Screen name="EditProfile" component={ProfileSetupScreen} />
           <Stack.Screen name="HubungkanTeduh" component={HubungkanTeduhScreen} />
+          <Stack.Screen name="AkunBersama" component={AkunBersamaScreen} />
         </>
       )}
     </Stack.Navigator>
@@ -95,6 +114,7 @@ export default function App() {
       <StatusBar style="dark" />
       {booting ? <SplashScreen /> : (
         <AuthProvider>
+          <FederatedLinkListener />
           <NavigationContainer theme={navTheme}>
             <RootNavigator />
           </NavigationContainer>

@@ -6,10 +6,10 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import catalog, domain, partners, pharmacy, weather
+from . import catalog, domain, federation_routes, partners, pharmacy, weather
 from .db import get_db, init_db
 from .docs import docs_page
 from .security import (
@@ -45,6 +45,7 @@ TAGS = [
     {"name": "misi", "description": "Gamifikasi: misi harian, poin daun, level, hari beruntun, dan lencana. Poin hanya dari aksi sehat dan tidak pernah dikurangi."},
     {"name": "apotek", "description": "Apotek terdekat dari **OpenStreetMap** (Overpass API, disimpan 1 jam) dan apotek favorit. Wajib menampilkan atribusi \"© kontributor OpenStreetMap\"."},
     {"name": "kondisi", "description": "Integrasi kelompok lain: mood dan WHO-5 dari **Teduh** (pengguna menempelkan Kode Teduh), skor tidur per kota dari **TidurKu**. API key mereka disimpan di server, bukan di aplikasi."},
+    {"name": "akun bersama", "description": "**Login bersama Teduh, Healthify, TidurKu** (sesuai dokumen Kesepakatan Akun Bersama). Token jaminan EdDSA 120 detik, kunci publik di `/api/.well-known/jwks.json`, verifikasi email, dan atur kata sandi. Galat di bagian ini berbentuk `{\"error\": {\"code\", \"message\", \"details\"}}`."},
     {"name": "publik", "description": "Untuk **kelompok lain**. Wajib header `X-API-Key` (minta ke kelompok Healthify). Data anonim, tanpa data pengguna."},
 ]
 
@@ -122,6 +123,8 @@ class ProfileOut(BaseModel):
     longitude: float | None
     city: str | None
     vulnerabilities: list[str]
+    email_verified: bool = Field(False, description="Email sudah diverifikasi lewat kode/tautan")
+    has_password: bool = Field(True, description="false untuk akun dari federasi yang belum mengatur kata sandi")
     points_earned: int = Field(0, description="Poin daun dari aksi ini (0 bila sudah dapat hari ini)")
 
 
@@ -412,22 +415,26 @@ def health():
 # ---------- identitas & akses ----------
 @router.post("/auth/register", status_code=201, tags=["auth"], summary="Daftar akun baru",
              response_model=MessageOut, responses=errors(409))
-def register(body: Credentials, db=Depends(get_db)):
+def register(body: Credentials, tasks: BackgroundTasks, db=Depends(get_db)):
+    email = body.email.strip().lower()
     try:
-        db.execute(
+        cur = db.execute(
             "INSERT INTO users (email, password_hash) VALUES (?, ?)",
-            (body.email.lower(), hash_password(body.password)),
+            (email, hash_password(body.password)),
         )
         db.commit()
     except sqlite3.IntegrityError:
         raise HTTPException(409, "Email sudah terdaftar")
-    return {"message": "Pendaftaran berhasil"}
+    # kode verifikasi email dikirim di latar belakang; pendaftaran tidak menunggu
+    federation_routes.start_verification(db, cur.lastrowid, email, tasks)
+    return {"message": "Pendaftaran berhasil. Kode verifikasi sudah dikirim ke email."}
 
 
 @router.post("/auth/login", tags=["auth"], summary="Masuk dan dapatkan token JWT",
              response_model=TokenOut, responses=errors(401))
 def login(body: Credentials, db=Depends(get_db)):
-    row = db.execute("SELECT * FROM users WHERE email = ?", (body.email.lower(),)).fetchone()
+    row = db.execute("SELECT * FROM users WHERE email = ?", (body.email.strip().lower(),)).fetchone()
+    # akun yang lahir lewat federasi belum punya kata sandi: verify_password menolak
     if row is None or not verify_password(body.password, row["password_hash"]):
         raise HTTPException(401, "Email atau password salah")
     return {"access_token": create_token(row["id"]), "token_type": "bearer"}
@@ -441,6 +448,8 @@ def _profile_out(user, points: int = 0) -> dict:
         "longitude": user["longitude"],
         "city": user["city"],
         "vulnerabilities": json.loads(user["vulnerabilities"]),
+        "email_verified": user["email_verified_at"] is not None,
+        "has_password": bool(user["password_hash"]),
         "points_earned": points,
     }
 
@@ -901,3 +910,4 @@ def public_pharmacies(
 
 
 app.include_router(router)
+app.include_router(federation_routes.router)

@@ -160,6 +160,20 @@ export default function ProfileScreen({ navigation }) {
             </View>
           </Card>
 
+          <Card style={{ paddingHorizontal: 16, paddingVertical: 6 }}>
+            <Pressable onPress={() => navigation.navigate('AkunBersama')} accessibilityRole="button"
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 }}>
+              <IconTile name="link" size={38} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontFamily: font.black, fontSize: 15, color: colors.ink }}>Akun bersama</Text>
+                <Text style={text.help}>
+                  {profile && !profile.email_verified ? 'Email belum diverifikasi · ' : ''}Login sekali untuk Teduh & TidurKu
+                </Text>
+              </View>
+              <Icon name="chevron-right" size={20} color={colors.muted} />
+            </Pressable>
+          </Card>
+
           <View style={{ flex: 1, minHeight: 16 }} />
           <Button title="Keluar" icon="log-out" variant="dangerOutline" height={50} onPress={logout} />
         </View>

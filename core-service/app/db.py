@@ -59,6 +59,40 @@ CREATE TABLE IF NOT EXISTS integrations (
     teduh_code TEXT,
     teduh_linked_at TEXT
 );
+-- Akun bersama (federasi) dengan Teduh dan TidurKu
+-- Tautan identitas: pengguna `sub` dari penerbit `iss` = akun Healthify nomor sekian
+CREATE TABLE IF NOT EXISTS identity_links (
+    iss       TEXT NOT NULL,
+    sub       TEXT NOT NULL,
+    user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    linked_at TEXT NOT NULL,
+    PRIMARY KEY (iss, sub),
+    UNIQUE (user_id, iss)
+);
+-- Persetujuan pengguna: Healthify boleh menerbitkan token jaminan untuk aplikasi ini
+CREATE TABLE IF NOT EXISTS federation_consents (
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    audience   TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, audience)
+);
+-- jti token jaminan yang sudah dipakai (disimpan 5 menit)
+CREATE TABLE IF NOT EXISTS federation_jti (
+    jti        TEXT PRIMARY KEY,
+    expires_at REAL NOT NULL
+);
+-- Kode verifikasi email: hanya hash yang disimpan
+CREATE TABLE IF NOT EXISTS email_verifications (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    code_hash  TEXT NOT NULL,
+    email      TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at    TEXT,
+    attempts   INTEGER NOT NULL DEFAULT 0
+);
 """
 
 
@@ -72,6 +106,8 @@ def init_db() -> None:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
     if "city" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN city TEXT")
+    if "email_verified_at" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN email_verified_at TEXT")
     med_cols = {r[1] for r in conn.execute("PRAGMA table_info(medicines)")}
     if "unit" not in med_cols:
         conn.execute("ALTER TABLE medicines ADD COLUMN unit TEXT")

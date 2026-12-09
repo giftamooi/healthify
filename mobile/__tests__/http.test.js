@@ -28,3 +28,26 @@ describe('fetchJson', () => {
     await expect(fetchJson('https://x/api/health')).rejects.toMatchObject({ kind: 'network' });
   });
 });
+
+describe('akun bersama', () => {
+  afterEach(() => { global.fetch = undefined; });
+
+  test('galat berbentuk {error: {code, message}} dibaca kode dan pesannya', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false, status: 409,
+      json: async () => ({ error: { code: 'LINK_REQUIRES_PASSWORD', message: 'Masukkan kata sandi', details: {} } }),
+    });
+    const { fetchJson } = require('../src/api/http');
+    await expect(fetchJson('https://x/api/auth/federated')).rejects.toMatchObject({
+      status: 409, code: 'LINK_REQUIRES_PASSWORD', message: 'Masukkan kata sandi',
+    });
+  });
+
+  test('token jaminan diambil dari tautan aplikasi maupun Expo Go', () => {
+    const { federatedTokenFromUrl } = require('../src/api/ApiService');
+    expect(federatedTokenFromUrl('healthify://federated?token=abc.def.ghi')).toBe('abc.def.ghi');
+    expect(federatedTokenFromUrl('exp://10.0.0.2:8081/--/federated?token=a%2Eb&x=1')).toBe('a.b');
+    expect(federatedTokenFromUrl('healthify://lain?token=abc')).toBeNull();
+    expect(federatedTokenFromUrl(null)).toBeNull();
+  });
+});

@@ -5,6 +5,7 @@ Semua alamat dan key bisa diganti lewat .env tanpa mengubah kode.
 """
 import os
 import time
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 import httpx
@@ -77,8 +78,8 @@ def teduh_summary(code: str) -> dict:
 def _tidurku_conf() -> tuple[str, str, str]:
     base = os.getenv("TIDURKU_BASE_URL", "https://nomtan.stei.fun/api").rstrip("/")
     key = os.getenv("TIDURKU_API_KEY", "")
-    # Path belum pasti (docs TidurKu belum bisa dibuka). Ganti di .env bila berbeda.
-    path = os.getenv("TIDURKU_CITY_PATH", "/public/cities/{city}/sleep-score")
+    # Sesuai Swagger TidurKu: agregat skor kota per tanggal. {city} dan {date} diisi otomatis.
+    path = os.getenv("TIDURKU_CITY_PATH", "/public/aggregate/score?city={city}&date={date}")
     if not key or key.startswith("isi-"):
         raise PartnerNotConfigured("TIDURKU_API_KEY belum diisi")
     return base, key, path
@@ -94,11 +95,13 @@ def _first(data: dict, *names):
 def tidurku_city(city: str) -> dict:
     """Skor tidur rata-rata satu kota. Menerima beberapa nama field yang umum."""
     base, key, path = _tidurku_conf()
-    data = _get("tidurku", base + path.replace("{city}", quote(city)), key)
+    today = datetime.now(timezone(timedelta(hours=7))).date().isoformat()  # tanggal WIB
+    url = base + path.replace("{city}", quote(city)).replace("{date}", today)
+    data = _get("tidurku", url, key)
     if isinstance(data.get("data"), dict):
         data = data["data"]
     return {
         "average_score": _first(data, "average_score", "averageScore", "avg_score", "score"),
-        "sample_size": _first(data, "users", "user_count", "sample_size", "sessions"),
+        "sample_size": _first(data, "sampleSize", "users", "user_count", "sample_size", "sessions"),
         "period_days": _first(data, "period_days", "periodDays", "days"),
     }
