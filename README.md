@@ -79,6 +79,7 @@ Kalau mau coba endpoint yang butuh login, pakai akun uji ini:
 | PUT    | `/api/profile`               | JWT     | isi lokasi dan kerentanan                   |
 | GET    | `/api/medicines`             | JWT     | daftar obat                                 |
 | POST   | `/api/medicines`             | JWT     | tambah obat                                 |
+| PATCH  | `/api/medicines/{id}`        | JWT     | ubah stok, dosis, jadwal, atau kategori     |
 | DELETE | `/api/medicines/{id}`        | JWT     | hapus obat                                  |
 | POST   | `/api/medicines/{id}/intakes` | JWT    | catat minum obat (ada batas harian)         |
 | DELETE | `/api/medicines/{id}/intakes/last` | JWT | batalkan catatan terakhir (maks 10 menit) |
@@ -195,6 +196,7 @@ Pesannya hanya mengajak bertanya ke dokter atau apoteker, tidak pernah menyuruh 
 2. Server menolak (409) bila catatan hari ini sudah sama dengan jadwal `intakes_per_day`.
 3. Server meminta konfirmasi (428) bila jarak dari catatan terakhir kurang dari setengah jarak ideal (misalnya 4 jam untuk 3x sehari).
 4. Catatan bisa dibatalkan maksimal 10 menit, dan stok dikembalikan.
+5. Bila jadwal dari dokter berubah, pengguna mengubahnya lewat `PATCH /api/medicines/{id}` (tombol Edit). Riwayat minum tetap tersimpan, jadi batas harian tidak bisa dilewati dengan menghapus lalu menambah obat lagi.
 
 Batasnya memakai jadwal yang diisi pengguna dari resep atau label, bukan dosis maksimal medis. Healthify bukan alat diagnosis atau resep.
 

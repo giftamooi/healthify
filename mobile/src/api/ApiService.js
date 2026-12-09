@@ -25,6 +25,8 @@ export const api = {
   // obat
   getMedicines: (token) => request('/medicines', { token }),
   addMedicine: (token, med) => request('/medicines', { method: 'POST', body: med, token }),
+  // PATCH: kirim isian yang berubah saja (stok, dosis, jadwal, kategori). Nama tidak bisa diubah.
+  updateMedicine: (token, id, changes) => request(`/medicines/${id}`, { method: 'PATCH', body: changes, token }),
   deleteMedicine: (token, id) => request(`/medicines/${id}`, { method: 'DELETE', token }),
   // confirm=true dipakai setelah server membalas 428 (jarak minum terlalu dekat)
   logIntake: (token, id, confirm = false) =>

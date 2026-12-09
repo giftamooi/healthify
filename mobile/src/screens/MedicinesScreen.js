@@ -140,7 +140,8 @@ export default function MedicinesScreen({ navigation }) {
         ) : null}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} colors={[colors.primary]} />}
         renderItem={({ item }) => (
-          <MedicineCard med={item} busy={taking === item.id} onTake={() => setToTake(item)} onDelete={() => setToDelete(item)} />
+          <MedicineCard med={item} busy={taking === item.id} onTake={() => setToTake(item)} onDelete={() => setToDelete(item)}
+            onEdit={() => navigation.navigate('AddMedicine', { med: item })} />
         )}
       />
     );
@@ -175,7 +176,7 @@ export default function MedicinesScreen({ navigation }) {
   );
 }
 
-function MedicineCard({ med, onTake, onDelete, busy }) {
+function MedicineCard({ med, onTake, onDelete, onEdit, busy }) {
   const low = med.days_left != null && med.days_left < LOW_STOCK_DAYS;
   const takenToday = med.taken_today ?? 0;
   const doneToday = takenToday >= med.intakes_per_day;
@@ -208,6 +209,10 @@ function MedicineCard({ med, onTake, onDelete, busy }) {
             </View>
           ) : null}
         </View>
+        <Pressable onPress={onEdit} accessibilityRole="button" accessibilityLabel={`Edit ${med.name}`} hitSlop={6}
+          style={{ width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="edit-2" size={19} color={colors.muted} />
+        </Pressable>
         <Pressable onPress={onDelete} accessibilityRole="button" accessibilityLabel={`Hapus ${med.name}`} hitSlop={6}
           style={{ width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="trash-2" size={20} color={colors.muted} />

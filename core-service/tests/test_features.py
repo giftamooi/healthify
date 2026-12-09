@@ -275,3 +275,49 @@ def test_undo_rejected_after_window(client):
     conn.execute("UPDATE intake_logs SET taken_at = '2020-01-01T08:00:00+07:00'")
     conn.commit(); conn.close()
     assert client.delete(f"/api/medicines/{med['id']}/intakes/last", headers=h).status_code == 409
+
+
+# ---------- edit obat ----------
+def test_patch_medicine_updates_only_sent_fields(client):
+    h = login(client)
+    med = client.post("/api/medicines", headers=h, json={"name": "Cetirizine", "dose_per_intake": 1, "intakes_per_day": 1, "stock_units": 2}).json()
+    r = client.patch(f"/api/medicines/{med['id']}", headers=h, json={"stock_units": 20})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["stock_units"] == 20 and body["intakes_per_day"] == 1 and body["name"] == "Cetirizine"
+    assert body["days_left"] == 20.0 and body["side_effects"] == ["dapat menyebabkan kantuk"]
+    r = client.patch(f"/api/medicines/{med['id']}", headers=h, json={"intakes_per_day": 2, "category": "mental"}).json()
+    assert r["intakes_per_day"] == 2 and r["category"] == "mental" and r["stock_units"] == 20
+
+
+def test_patch_medicine_validation(client):
+    h = login(client)
+    med = _med(client, h, 1)
+    assert client.patch(f"/api/medicines/{med['id']}", headers=h, json={}).status_code == 400
+    assert client.patch(f"/api/medicines/{med['id']}", headers=h, json={"stock_units": -1}).status_code == 422
+    assert client.patch(f"/api/medicines/{med['id']}", headers=h, json={"category": "lain"}).status_code == 422
+    assert client.patch("/api/medicines/999", headers=h, json={"stock_units": 1}).status_code == 404
+    # nama tidak ikut berubah walau dikirim
+    client.patch(f"/api/medicines/{med['id']}", headers=h, json={"name": "Lain", "stock_units": 3})
+    assert client.get("/api/medicines", headers=h).json()[0]["name"] == "Cetirizine"
+
+
+def test_patch_keeps_history_and_unlocks_daily_limit(client):
+    h = login(client)
+    med = _med(client, h, 1)
+    client.post(f"/api/medicines/{med['id']}/intakes", headers=h)
+    r = client.post(f"/api/medicines/{med['id']}/intakes?confirm=true", headers=h)
+    assert r.status_code == 409 and "Edit" in r.json()["detail"]
+    assert client.patch(f"/api/medicines/{med['id']}", headers=h, json={"intakes_per_day": 2}).json()["taken_today"] == 1
+    # jadwal jadi 2x: catatan kedua yang dekat minta konfirmasi, lalu boleh
+    assert client.post(f"/api/medicines/{med['id']}/intakes", headers=h).status_code == 428
+    assert client.post(f"/api/medicines/{med['id']}/intakes?confirm=true", headers=h).json()["taken_today"] == 2
+
+
+def test_other_user_cannot_patch(client):
+    h = login(client)
+    med = _med(client, h, 1)
+    creds = {"email": "lain@b.co", "password": "rahasia123"}
+    client.post("/api/auth/register", json=creds)
+    h2 = {"Authorization": "Bearer " + client.post("/api/auth/login", json=creds).json()["access_token"]}
+    assert client.patch(f"/api/medicines/{med['id']}", headers=h2, json={"stock_units": 99}).status_code == 404

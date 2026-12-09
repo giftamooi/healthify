@@ -9,9 +9,15 @@ import { colors, font, text } from '../theme';
 import { formatDays, hasErrors, stockDays, toNumber, validateMedicine } from '../utils/validation';
 import { setFlash } from '../utils/flash';
 
-export default function AddMedicineScreen({ navigation }) {
+// Satu form untuk dua mode: tambah obat baru, atau edit obat (route.params.med terisi)
+export default function AddMedicineScreen({ navigation, route }) {
+  const editing = route?.params?.med ?? null;
   const { token } = useAuth();
-  const [form, setForm] = useState({ name: '', unit: null, medForm: null, dose: '', perDay: 1, stock: '', category: 'fisik', sideEffects: [] });
+  const [form, setForm] = useState(editing ? {
+    name: editing.name, unit: editing.unit, medForm: null,
+    dose: String(editing.dose_per_intake), perDay: editing.intakes_per_day, stock: String(editing.stock_units),
+    category: editing.category || 'fisik', sideEffects: editing.side_effects || [],
+  } : { name: '', unit: null, medForm: null, dose: '', perDay: 1, stock: '', category: 'fisik', sideEffects: [] });
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -28,6 +34,17 @@ export default function AddMedicineScreen({ navigation }) {
     setSaving(true);
     try {
       const name = form.name.trim();
+      if (editing) {
+        await api.updateMedicine(token, editing.id, {
+          dose_per_intake: toNumber(form.dose),
+          intakes_per_day: form.perDay,
+          stock_units: toNumber(form.stock),
+          category: form.category,
+        });
+        setFlash({ message: `${name} diperbarui` });
+        navigation.goBack();
+        return;
+      }
       const res = await api.addMedicine(token, {
         name,
         unit: form.unit,
@@ -48,15 +65,27 @@ export default function AddMedicineScreen({ navigation }) {
     <Screen edges={['top', 'bottom']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
-          <Header title="Tambah obat" subtitle="Kapsi bantu hitung sisa stok." onBack={() => navigation.goBack()}
+          <Header title={editing ? 'Edit obat' : 'Tambah obat'}
+            subtitle={editing ? 'Ubah stok setelah beli lagi, atau sesuaikan jadwal.' : 'Kapsi bantu hitung sisa stok.'}
+            onBack={() => navigation.goBack()}
             right={<Kapsi size={76} pose="clipboard" />} />
           <View style={{ flex: 1, paddingHorizontal: 20, paddingTop: 4, paddingBottom: 24, gap: 14 }}>
+            {editing ? (
+              <View style={{ gap: 6 }}>
+                <Text style={text.label}>Nama obat</Text>
+                <View style={{ height: 52, borderRadius: 16, paddingHorizontal: 14, justifyContent: 'center', backgroundColor: colors.mint }}>
+                  <Text style={{ fontFamily: font.black, fontSize: 16, color: colors.ink }}>{form.name}</Text>
+                </View>
+                <Text style={text.help}>Nama tidak bisa diubah. Untuk obat lain, tambahkan obat baru.</Text>
+              </View>
+            ) : (
             <MedicinePicker value={form.name} form={form.medForm} error={errors.name}
               onChange={(m) => setForm((f) => ({
                 ...f, name: m.name, unit: m.unit, medForm: m.form,
                 // dari katalog: kategori & efek ikut terisi; diketik manual: kategori tetap pilihan pengguna
                 category: m.category || f.category, sideEffects: m.side_effects || [],
               }))} />
+            )}
             <View style={{ gap: 6 }}>
               <Text style={text.label}>Kategori obat</Text>
               <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -98,7 +127,7 @@ export default function AddMedicineScreen({ navigation }) {
             ) : null}
             <View style={{ flex: 1 }} />
             {formError ? <Text style={text.error}>{formError}</Text> : null}
-            <Button title="Simpan obat" onPress={save} loading={saving} />
+            <Button title={editing ? 'Simpan perubahan' : 'Simpan obat'} onPress={save} loading={saving} />
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

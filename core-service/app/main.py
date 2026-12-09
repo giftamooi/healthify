@@ -137,6 +137,16 @@ class MedicineIn(BaseModel):
         default=None, description="fisik | mental. Bila kosong, diambil dari katalog; bila tidak ada di katalog, fisik")
 
 
+class MedicinePatch(BaseModel):
+    """Semua isian opsional: kirim yang mau diubah saja. Nama sengaja tidak bisa diubah."""
+    model_config = ConfigDict(json_schema_extra={"examples": [{"stock_units": 20}, {"intakes_per_day": 2, "category": "mental"}]})
+    unit: str | None = Field(default=None, max_length=20)
+    dose_per_intake: float | None = Field(default=None, gt=0)
+    intakes_per_day: int | None = Field(default=None, ge=1, le=12)
+    stock_units: float | None = Field(default=None, ge=0)
+    category: Literal["fisik", "mental"] | None = None
+
+
 class MedicineOut(MedicineIn):
     id: int
     days_left: float | None = Field(description="Perkiraan stok cukup untuk berapa hari")
@@ -478,6 +488,26 @@ def add_medicine(body: MedicineIn, user=Depends(current_user), db=Depends(get_db
     points = record_activity(db, user["id"], "medicine_added")
     return {**_with_days({"id": cur.lastrowid, **body.model_dump(), "category": category}), "points_earned": points}
 
+@router.patch("/medicines/{medicine_id}", tags=["obat"], summary="Ubah obat (stok, dosis, jadwal, kategori)",
+              description="Kirim isian yang mau diubah saja, misalnya `{\"stock_units\": 20}` setelah membeli obat lagi. "
+                          "Nama obat tidak bisa diubah (obat lain = tambah baru). Riwayat minum obat tetap tersimpan.",
+              response_model=MedicineOut, responses=errors(400, 401, 404, 422))
+def update_medicine(medicine_id: int, body: MedicinePatch, user=Depends(current_user), db=Depends(get_db)):
+    row = db.execute(
+        "SELECT * FROM medicines WHERE id = ? AND user_id = ?", (medicine_id, user["id"])
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Obat tidak ditemukan")
+    changes = body.model_dump(exclude_none=True)
+    if not changes:
+        raise HTTPException(400, "Tidak ada isian yang diubah")
+    sets = ", ".join(f"{k} = ?" for k in changes)  # nama kolom hanya dari MedicinePatch, aman
+    db.execute(f"UPDATE medicines SET {sets} WHERE id = ?", (*changes.values(), medicine_id))
+    db.commit()
+    med = dict(db.execute("SELECT * FROM medicines WHERE id = ?", (medicine_id,)).fetchone())
+    return {**_with_days(med), "taken_today": len(_intakes_today(db, user["id"], medicine_id))}
+
+
 @router.get("/medicine-catalog", tags=["obat"], summary="Cari nama obat",
             description="Untuk dropdown di form Tambah obat. Berisi nama, bentuk, satuan, kategori (fisik/mental), "
                         "dan efek umum ke tidur/mood dari label obat. Tidak ada dosis anjuran.",
@@ -533,7 +563,7 @@ def log_intake(
     if check == "limit":
         raise HTTPException(409, (
             f"Kamu sudah mencatat {row['name']} {len(taken)} dari {row['intakes_per_day']} kali hari ini. "
-            "Kalau jadwal dari dokter berbeda, hapus obat ini lalu tambahkan lagi dengan jadwal yang benar."
+            "Kalau jadwal dari dokter berbeda, ubah jadwalnya lewat tombol Edit."
         ))
     if check == "too_soon" and not confirm:
         minutes = round(hours_since * 60)
