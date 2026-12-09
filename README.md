@@ -61,7 +61,7 @@ Ada dua cara, tergantung siapa yang memanggil.
 
 ### Cara dapat API key
 
-Hubungi kami (kontak di bawah) dan sebutkan nama kelompok kalian. Satu kelompok dapat satu key. Key dipakai untuk endpoint `/api/public/risk`.
+Hubungi kami (kontak di bawah) dan sebutkan nama kelompok kalian. Satu kelompok dapat satu key. Key dipakai untuk endpoint `/api/public/risk` dan `/api/public/pharmacies`.
 
 Kalau mau coba endpoint yang butuh login, pakai akun uji ini:
 
@@ -209,18 +209,92 @@ Pesannya hanya mengajak bertanya ke dokter atau apoteker, tidak pernah menyuruh 
 
 Batasnya memakai jadwal yang diisi pengguna dari resep atau label, bukan dosis maksimal medis. Healthify bukan alat diagnosis atau resep.
 
+## Kesepakatan Integrasi dengan Kelompok Lain
+
+Healthify bekerja sama dengan dua kelompok dari Set L. Ketiga kelompok saling memakai API. Kesepakatan yang sama juga dicatat di README Teduh dan TidurKu.
+
+| Kelompok | Aplikasi | Alamat API |
+| -------- | -------- | ---------- |
+| Teduh (K02) | kesehatan mental: mood dan WHO-5 | `https://teduh.stei.site/api` |
+| nomtan (K01) | TidurKu: pelacak tidur | `https://nomtan.stei.fun/api` |
+
+### Healthify memakai API Teduh
+
+- Endpoint: `GET /partner/users/{kodeTeduh}/wellbeing-summary`, header `X-API-Key` dari Teduh.
+- Kode Teduh ditempel pengguna di Healthify (Profil, Hubungkan Teduh). Pengguna juga harus memberi izin untuk Healthify di aplikasi Teduh. Kalau izinnya dicabut, Teduh membalas 403 dan Healthify memutus hubungannya.
+- Data yang dipakai: `averageMood7Days`, `latestWho5Score`, `updatedAt`. Ditampilkan di tab Kondisi dan dicocokkan dengan efek obat (`mood`).
+- Batas dari Teduh: 60 permintaan per menit.
+
+### Healthify memakai API TidurKu
+
+- Endpoint: `GET /public/aggregate/score?city={kota}&date={tanggal}`, header `X-API-Key` dari TidurKu. Kota diambil dari profil pengguna, tanggal memakai hari ini (WIB).
+- Contoh balasan: `{"city":"Bandung","date":"2026-12-09","averageScore":78.2,"sampleSize":12}`. Data ini anonim, tanpa akun pengguna.
+- Kalau sampel kota itu belum cukup, TidurKu membalas `404 NOT_ENOUGH_DATA` dan Healthify menampilkan bahwa data tidur belum tersedia.
+- Data yang dipakai: `averageScore` dan `sampleSize`. Ditampilkan di tab Kondisi dan dicocokkan dengan efek obat (`kantuk`, `susah_tidur`, `pola_tidur`).
+
+### Kelompok lain memakai API Healthify
+
+| Endpoint | Auth | Dipakai oleh |
+| -------- | ---- | ------------ |
+| `GET /api/public/risk?lat=&lon=` | `X-API-Key`, satu key per kelompok | Teduh, TidurKu |
+| `GET /api/public/pharmacies?lat=&lon=&radius_m=` | `X-API-Key` | Teduh, TidurKu |
+| `GET /api/medicines`, `GET /api/readiness` | JWT dari akun uji | TidurKu (layar insight), Teduh |
+
+Data di `/api/public/*` tidak berisi data pengguna. Akun uji untuk endpoint JWT dibagikan lewat pesan pribadi. Batas dari Healthify: 10 permintaan per detik per IP, lebih dari itu dibalas 429.
+
+### Kalau API kelompok lain mati
+
+- Setiap panggilan diberi batas waktu 10 detik.
+- Hasil yang berhasil disimpan 5 menit, jadi Healthify tidak memanggil terus-menerus.
+- Kalau partner mati atau membalas error, `/api/wellbeing` tetap 200 dan bagian partner itu ditandai tidak tersedia. Aplikasi menampilkan pesan "sedang tidak merespons", dan fitur lain tetap jalan.
+- API key kelompok lain disimpan di `.env` server, tidak pernah ada di aplikasi mobile.
+
+### Bukti pemanggilan
+
+Setiap panggilan ke Teduh dan TidurKu dicatat di log server:
+
+```bash
+docker compose logs core-service | grep partner=
+```
+
+Bentuknya seperti ini:
+
+```
+2026-12-09 21:05:12 INFO partner=tidurku status=200 ms=341 path=/api/public/aggregate/score?city=Bandung&date=2026-12-09
+2026-12-09 21:05:12 INFO partner=teduh status=200 ms=255 path=/api/partner/users/***/wellbeing-summary
+2026-12-09 21:06:40 INFO partner=tidurku cache=hit path=/api/public/aggregate/score?city=Bandung&date=2026-12-09
+```
+
+Kode Teduh milik pengguna disamarkan dan API key tidak ikut dicatat.
+
+### Kontak
+
+- Healthify: Gifta (18224106) dan Azza (18224094)
+- Teduh: Melvin dan Amerta
+- TidurKu: Naomi dan Antan
+
+Perubahan endpoint atau format data dikabarkan ke kelompok lain lewat grup sebelum dipasang.
+
 ## Akun Bersama (Teduh, Healthify, TidurKu)
 
-Mengikuti dokumen "Kesepakatan Akun Bersama" yang disepakati tiga kelompok. Pengguna cukup login di satu aplikasi, lalu bisa masuk ke dua aplikasi lain tanpa mengetik email dan kata sandi lagi. Kata sandi tidak pernah dikirim antar aplikasi.
+Bagian ini mengikuti dokumen "Kesepakatan Akun Bersama" dari tiga kelompok. Pengguna cukup login di satu aplikasi, lalu bisa masuk ke dua aplikasi lain tanpa mengetik email dan kata sandi lagi. Kata sandi tidak pernah dikirim ke aplikasi lain.
 
 Alurnya, contoh dari Healthify ke Teduh:
 
 1. Pengguna menyalakan "Tautkan ke Teduh" di Healthify (Profil, Akun bersama).
 2. Aplikasi meminta token jaminan ke `POST /api/auth/federation-token` dengan `{"audience": "teduh"}`.
-3. Server Healthify menandatangani JWT EdDSA (Ed25519) yang berlaku 120 detik dan hanya sekali pakai.
-4. Token dikirim ke `POST /auth/federated` milik Teduh. Teduh memeriksanya dengan kunci publik kami di `/api/.well-known/jwks.json`.
+3. Server Healthify membuat token itu dan menandatanganinya dengan kunci rahasia (JWT EdDSA, Ed25519). Token berlaku 120 detik dan hanya bisa dipakai sekali.
+4. Token dikirim ke `POST /auth/federated` milik Teduh. Teduh mengecek tanda tangannya dengan kunci publik kami di `/api/.well-known/jwks.json`.
 
-Arah sebaliknya, token dari Teduh atau TidurKu diterima di `POST /api/auth/federated`. Yang diperiksa: algoritma EdDSA, tanda tangan dari JWKS penerbit, `iss` (teduh atau tidurku), `aud` harus `healthify`, masa berlaku paling lama 120 detik dengan toleransi jam 60 detik, `jti` belum pernah dipakai (disimpan 5 menit), serta `email` dan `sub` yang sah. Endpoint ini dibatasi 10 permintaan per menit per IP dan per `sub`.
+Untuk arah sebaliknya, token dari Teduh atau TidurKu diterima di `POST /api/auth/federated`. Token hanya diterima kalau:
+
+- algoritmanya EdDSA dan tanda tangannya cocok dengan kunci publik pengirim
+- pengirimnya (`iss`) Teduh atau TidurKu, dan tujuannya (`aud`) Healthify
+- umurnya paling lama 120 detik (selisih jam sampai 60 detik masih diterima)
+- id tokennya (`jti`) belum pernah dipakai. Id ini disimpan 5 menit
+- `email` dan `sub` terisi dengan benar
+
+Endpoint ini dibatasi 10 permintaan per menit per IP dan per `sub`.
 
 Aturan menyambungkan akun:
 
@@ -232,13 +306,13 @@ Aturan menyambungkan akun:
 | ada akun, email belum terverifikasi | `409 LINK_REQUIRES_PASSWORD`, kirim ulang token yang sama bersama `password` Healthify |
 | akun sudah tertaut ke `sub` lain dari penerbit yang sama | `409 LINK_CONFLICT` |
 
-Galat di endpoint akun bersama berbentuk `{"error": {"code", "message", "details"}}`, misalnya `TOKEN_INVALID`, `TOKEN_REPLAYED`, `NOT_LINKED`, `RATE_LIMITED`, dan `ISSUER_UNAVAILABLE`.
+Pesan error di endpoint akun bersama berbentuk `{"error": {"code", "message", "details"}}`, misalnya `TOKEN_INVALID`, `TOKEN_REPLAYED`, `NOT_LINKED`, `RATE_LIMITED`, dan `ISSUER_UNAVAILABLE`.
 
-Verifikasi email memakai kode 6 angka (diketik di aplikasi) atau tautan di email. Yang disimpan hanya hash-nya, berlaku 24 jam, sekali pakai, dan kode hangus setelah 5 kali salah. Bila `SMTP_USER` dan `SMTP_PASSWORD` belum diisi, kode dicetak di log server (`docker compose logs core-service`) supaya tetap bisa diuji.
+Verifikasi email memakai kode 6 angka yang diketik di aplikasi, atau tautan di email. Server hanya menyimpan hash kodenya. Kode berlaku 24 jam, hanya bisa dipakai sekali, dan hangus setelah 5 kali salah. Kalau `SMTP_USER` dan `SMTP_PASSWORD` belum diisi, kode muncul di log server (`docker compose logs core-service`) supaya tetap bisa diuji.
 
-Di aplikasi mobile, bagian ini ada di Profil, Akun bersama: verifikasi email, atur kata sandi untuk akun yang dibuat lewat federasi, izin "Tautkan ke Teduh/TidurKu", dan daftar akun yang tersambung. Layar Masuk juga punya pilihan "Masuk lewat Teduh / TidurKu", dan aplikasi menerima tautan `healthify://federated?token=...`.
+Di aplikasi mobile, bagian ini ada di menu Profil, Akun bersama. Isinya verifikasi email, atur kata sandi untuk akun yang dibuat lewat Teduh atau TidurKu, izin "Tautkan ke Teduh/TidurKu", dan daftar akun yang tersambung. Layar Masuk juga punya pilihan "Masuk lewat Teduh / TidurKu". Aplikasi juga bisa dibuka lewat tautan `healthify://federated?token=...`.
 
-Yang belum dikerjakan: pemberitahuan ke Teduh dan TidurKu saat akun dihapus, karena Healthify belum punya fitur hapus akun.
+Yang belum dibuat: pemberitahuan ke Teduh dan TidurKu saat akun dihapus. Healthify memang belum punya fitur hapus akun.
 
 ## Menjalankan Sendiri
 

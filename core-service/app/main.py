@@ -858,6 +858,8 @@ def wellbeing(user=Depends(current_user), db=Depends(get_db)):
                        "average_score": t["average_score"], "sample_size": t["sample_size"]}
         except partners.PartnerNotConfigured:
             tidurku = {"status": "not_configured", "city": city}
+        except partners.PartnerNoData:
+            tidurku = {"status": "not_enough_data", "city": city}
         except (partners.PartnerUnavailable, partners.ConsentRevoked):
             tidurku = {"status": "unavailable", "city": city}
 

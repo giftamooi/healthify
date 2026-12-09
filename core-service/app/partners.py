@@ -3,7 +3,9 @@
 API key kelompok lain disimpan di .env server ini, tidak pernah dikirim ke aplikasi.
 Semua alamat dan key bisa diganti lewat .env tanpa mengubah kode.
 """
+import logging
 import os
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
@@ -24,21 +26,60 @@ class PartnerUnavailable(Exception):
     """API kelompok lain mati, lambat, atau membalas galat."""
 
 
+class PartnerNoData(PartnerUnavailable):
+    """Partner hidup, tetapi datanya belum cukup (TidurKu: 404 NOT_ENOUGH_DATA)."""
+
+
 class ConsentRevoked(Exception):
     """Teduh membalas 403: pengguna belum/tidak lagi memberi izin."""
+
+
+# Catatan setiap panggilan ke kelompok lain (bukti pemanggilan API).
+# Dilihat dengan: docker compose logs core-service | grep partner=
+log = logging.getLogger("healthify.partner")
+log.setLevel(logging.INFO)
+if not log.handlers:
+    _h = logging.StreamHandler()
+    _h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    log.addHandler(_h)
+
+
+def _safe_path(url: str) -> str:
+    """Alamat tanpa domain, kode pengguna disamarkan. API key tidak pernah dicatat."""
+    path = re.sub(r"^https?://[^/]+", "", url)
+    return re.sub(r"/users/[^/?]+", "/users/***", path)
+
+
+def _error_code(resp) -> str | None:
+    try:
+        body = resp.json()
+    except ValueError:
+        return None
+    if not isinstance(body, dict):
+        return None
+    err = body.get("error")
+    return body.get("code") or (err.get("code") if isinstance(err, dict) else None)
 
 
 def _get(service: str, url: str, api_key: str) -> dict:
     key = (service, url)
     hit = _cache.get(key)
     if hit and time.time() - hit[0] < CACHE_TTL_SECONDS:
+        log.info("partner=%s cache=hit path=%s", service, _safe_path(url))
         return hit[1]
+    start = time.monotonic()
     try:
         resp = httpx.get(url, headers={"X-API-Key": api_key, "User-Agent": USER_AGENT}, timeout=TIMEOUT_SECONDS)
     except httpx.HTTPError as exc:
+        log.warning("partner=%s status=error ms=%d path=%s error=%s", service,
+                    (time.monotonic() - start) * 1000, _safe_path(url), type(exc).__name__)
         raise PartnerUnavailable(f"{service} tidak bisa dihubungi") from exc
+    log.info("partner=%s status=%d ms=%d path=%s", service, resp.status_code,
+             (time.monotonic() - start) * 1000, _safe_path(url))
     if resp.status_code == 403:
         raise ConsentRevoked(service)
+    if resp.status_code == 404 and _error_code(resp) == "NOT_ENOUGH_DATA":
+        raise PartnerNoData(service)
     if resp.status_code != 200:
         raise PartnerUnavailable(f"{service} membalas {resp.status_code}")
     try:
