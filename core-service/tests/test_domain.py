@@ -81,3 +81,12 @@ def test_quests_follow_user_state():
 def test_mood_label_and_support():
     assert mood_label(2.6) == "Biasa" and mood_label(None) is None
     assert needs_support(1.8, None) and needs_support(None, 20) and not needs_support(3.4, 56)
+
+
+def test_intake_check_rules():
+    from app.domain import intake_check, min_gap_hours
+    assert min_gap_hours(1) == 12 and min_gap_hours(3) == 4
+    assert intake_check(taken_today=0, intakes_per_day=1, hours_since_last=None) == "ok"
+    assert intake_check(taken_today=1, intakes_per_day=1, hours_since_last=20) == "limit"
+    assert intake_check(taken_today=1, intakes_per_day=3, hours_since_last=1) == "too_soon"
+    assert intake_check(taken_today=1, intakes_per_day=3, hours_since_last=5) == "ok"

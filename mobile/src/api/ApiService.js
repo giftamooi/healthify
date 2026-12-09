@@ -26,7 +26,10 @@ export const api = {
   getMedicines: (token) => request('/medicines', { token }),
   addMedicine: (token, med) => request('/medicines', { method: 'POST', body: med, token }),
   deleteMedicine: (token, id) => request(`/medicines/${id}`, { method: 'DELETE', token }),
-  logIntake: (token, id) => request(`/medicines/${id}/intakes`, { method: 'POST', token }),
+  // confirm=true dipakai setelah server membalas 428 (jarak minum terlalu dekat)
+  logIntake: (token, id, confirm = false) =>
+    request(`/medicines/${id}/intakes${confirm ? '?confirm=true' : ''}`, { method: 'POST', token }),
+  undoIntake: (token, id) => request(`/medicines/${id}/intakes/last`, { method: 'DELETE', token }),
   searchMedicineCatalog: (token, q) => request(`/medicine-catalog?${qs({ q, limit: 6 })}`, { token }),
   // risiko
   getReadiness: (token) => request('/readiness', { token }),

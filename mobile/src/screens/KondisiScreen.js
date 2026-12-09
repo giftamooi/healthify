@@ -175,6 +175,7 @@ export default function KondisiScreen({ navigation }) {
         <KapsiTip pose="heart" size={76} text={data.message} />
         {teduhPart}
         <SleepCard tidurku={data.tidurku} />
+        <MedicineNotesCard notes={data.medicine_notes} disclaimer={data.medicine_disclaimer} />
         {data.show_support ? (
           <Pressable onPress={() => Linking.openURL(data.support_url)} accessibilityRole="link">
             <Card style={{ paddingVertical: 12, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -199,5 +200,29 @@ export default function KondisiScreen({ navigation }) {
       </ScrollView>
       <Toast message={toast?.message} points={toast?.points} onHide={() => setToast(null)} />
     </Screen>
+  );
+}
+
+
+// Efek obat ke tidur/mood, dicocokkan server dengan data Teduh dan TidurKu
+function MedicineNotesCard({ notes, disclaimer }) {
+  if (!notes?.length) return null;
+  const source = { teduh: 'Cocok dengan data Teduh', tidurku: 'Cocok dengan data TidurKu' };
+  return (
+    <Card style={{ padding: 16, gap: 10 }}>
+      <Text style={text.h2}>Obatmu & kondisimu</Text>
+      {notes.map((n) => (
+        <View key={n.medicine} style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
+          <Icon name={n.related_to ? 'alert-circle' : 'moon'} size={18} color={n.related_to ? colors.amberText : colors.purple} />
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={{ fontFamily: font.bold, fontSize: 14, lineHeight: 19, color: colors.ink }}>{n.text}</Text>
+            {n.related_to ? (
+              <Text style={{ fontFamily: font.xbold, fontSize: 12, color: colors.amberText }}>{source[n.related_to]}</Text>
+            ) : null}
+          </View>
+        </View>
+      ))}
+      {disclaimer ? <Text style={text.help}>{disclaimer}</Text> : null}
+    </Card>
   );
 }

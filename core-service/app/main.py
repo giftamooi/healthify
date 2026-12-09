@@ -4,6 +4,7 @@ import sqlite3
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -83,7 +84,8 @@ def errors(*codes: int) -> dict:
         400: "Data belum lengkap atau tidak valid",
         401: "Token/API key tidak ada, salah, atau kedaluwarsa",
         404: "Data tidak ditemukan",
-        409: "Data sudah ada",
+        409: "Data sudah ada / ditolak aturan",
+        428: "Perlu konfirmasi: kirim lagi dengan ?confirm=true",
         422: "Isian tidak sesuai aturan (lihat detail)",
         503: "Sumber data luar (cuaca/peta) sedang tidak tersedia",
     }
@@ -131,11 +133,16 @@ class MedicineIn(BaseModel):
     dose_per_intake: float = Field(gt=0, description="Unit tiap kali minum")
     intakes_per_day: int = Field(ge=1, le=12, description="Berapa kali sehari")
     stock_units: float = Field(ge=0, description="Total unit yang dimiliki sekarang")
+    category: Literal["fisik", "mental"] | None = Field(
+        default=None, description="fisik | mental. Bila kosong, diambil dari katalog; bila tidak ada di katalog, fisik")
 
 
 class MedicineOut(MedicineIn):
     id: int
     days_left: float | None = Field(description="Perkiraan stok cukup untuk berapa hari")
+    effects: list[str] = Field(default_factory=list, description="kantuk | susah_tidur | pola_tidur | mood (dari katalog)")
+    side_effects: list[str] = Field(default_factory=list, description="Efek umum dari label obat, bukan saran medis")
+    taken_today: int = Field(0, description="Sudah dicatat minum berapa kali hari ini")
 
 
 class MedicineCreated(MedicineOut):
@@ -145,13 +152,34 @@ class CatalogItem(BaseModel):
     name: str = Field(examples=["Salbutamol"])
     form: str = Field(examples=["Inhaler"], description="Bentuk sediaan")
     unit: str = Field(examples=["semprot"], description="Satuan hitung untuk stok dan dosis")
+    category: str = Field(examples=["fisik"], description="fisik | mental")
+    effects: list[str] = Field(default_factory=list, examples=[["kantuk"]])
+    side_effects: list[str] = Field(default_factory=list, examples=[["dapat menyebabkan kantuk"]])
 
 class IntakeOut(BaseModel):
     medicine_id: int
     stock_units: float = Field(description="Sisa stok setelah dicatat")
     days_left: float | None
     taken_at: str
+    taken_today: int = Field(description="Jumlah catatan minum obat ini hari ini, termasuk yang barusan")
+    intakes_per_day: int
+    undo_until: str = Field(description="Batas waktu tombol Batalkan")
     points_earned: int = 0
+
+
+class IntakeUndoOut(BaseModel):
+    medicine_id: int
+    stock_units: float = Field(description="Stok setelah dikembalikan")
+    days_left: float | None
+    taken_today: int
+
+
+class MedicineNote(BaseModel):
+    medicine: str
+    category: str | None
+    effects: list[str]
+    text: str
+    related_to: str | None = Field(description="teduh | tidurku bila cocok dengan data partner; null bila info umum")
 
 
 class DayOut(BaseModel):
@@ -270,6 +298,9 @@ class WellbeingOut(BaseModel):
     message: str = Field(description="Pesan singkat dari Kapsi, bukan diagnosis")
     show_support: bool = Field(description="true bila mood/WHO-5 rendah: tampilkan tautan bantuan")
     support_url: str
+    medicine_notes: list[MedicineNote] = Field(default_factory=list,
+        description="Efek obat ke tidur/mood, dicocokkan dengan data Teduh dan TidurKu")
+    medicine_disclaimer: str = ""
     points_earned: int = 0
 
 
@@ -320,7 +351,32 @@ def _meds(db, user_id: int) -> list[dict]:
 
 def _with_days(m: dict) -> dict:
     left = domain.stock_days_left([m])
-    return {**m, "days_left": None if left is None else round(left, 1)}
+    info = catalog.info(m["name"], m.get("unit")) or {}
+    return {
+        **m,
+        "days_left": None if left is None else round(left, 1),
+        "category": m.get("category") or info.get("category") or "fisik",
+        "effects": info.get("effects", []),
+        "side_effects": info.get("side_effects", []),
+    }
+
+
+def _intakes_today(db, user_id: int, medicine_id: int) -> list[datetime]:
+    """Waktu minum obat ini hari ini (WIB), terbaru dulu."""
+    rows = db.execute(
+        "SELECT taken_at FROM intake_logs WHERE user_id = ? AND medicine_id = ? AND taken_at LIKE ? "
+        "ORDER BY taken_at DESC",
+        (user_id, medicine_id, today() + "%"),
+    ).fetchall()
+    return [datetime.fromisoformat(r["taken_at"]) for r in rows]
+
+
+def _last_intake(db, user_id: int, medicine_id: int):
+    return db.execute(
+        "SELECT id, taken_at FROM intake_logs WHERE user_id = ? AND medicine_id = ? "
+        "ORDER BY taken_at DESC, id DESC LIMIT 1",
+        (user_id, medicine_id),
+    ).fetchone()
 
 
 def _location(user, lat: float | None, lon: float | None) -> tuple[float, float]:
@@ -404,22 +460,27 @@ def put_profile(body: ProfileIn, user=Depends(current_user), db=Depends(get_db))
 @router.get("/medicines", tags=["obat"], summary="Daftar obat di lemari",
             response_model=list[MedicineOut], responses=errors(401))
 def list_medicines(user=Depends(current_user), db=Depends(get_db)):
-    return [_with_days(m) for m in _meds(db, user["id"])]
+    return [{**_with_days(m), "taken_today": len(_intakes_today(db, user["id"], m["id"]))}
+            for m in _meds(db, user["id"])]
 
 
 @router.post("/medicines", status_code=201, tags=["obat"], summary="Tambah obat",
              response_model=MedicineCreated, responses=errors(401))
 def add_medicine(body: MedicineIn, user=Depends(current_user), db=Depends(get_db)):
+    info = catalog.info(body.name, body.unit) or {}
+    category = body.category or info.get("category") or "fisik"
     cur = db.execute(
-        "INSERT INTO medicines (user_id, name, unit, dose_per_intake, intakes_per_day, stock_units) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (user["id"], body.name, body.unit, body.dose_per_intake, body.intakes_per_day, body.stock_units),    )
+        "INSERT INTO medicines (user_id, name, unit, dose_per_intake, intakes_per_day, stock_units, category) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (user["id"], body.name, body.unit, body.dose_per_intake, body.intakes_per_day, body.stock_units, category),
+    )
     db.commit()
     points = record_activity(db, user["id"], "medicine_added")
-    return {**_with_days({"id": cur.lastrowid, **body.model_dump()}), "points_earned": points}
+    return {**_with_days({"id": cur.lastrowid, **body.model_dump(), "category": category}), "points_earned": points}
 
 @router.get("/medicine-catalog", tags=["obat"], summary="Cari nama obat",
-            description="Untuk dropdown di form Tambah obat. Hanya nama, bentuk, dan satuan; tidak ada dosis anjuran.",
+            description="Untuk dropdown di form Tambah obat. Berisi nama, bentuk, satuan, kategori (fisik/mental), "
+                        "dan efek umum ke tidur/mood dari label obat. Tidak ada dosis anjuran.",
             response_model=list[CatalogItem], responses=errors(401))
 def medicine_catalog(
     q: str = Query(min_length=1, max_length=50, examples=["salb"]),
@@ -442,16 +503,46 @@ def delete_medicine(medicine_id: int, user=Depends(current_user), db=Depends(get
 
 @router.post("/medicines/{medicine_id}/intakes", status_code=201, tags=["obat"],
              summary="Catat minum obat",
-             description="Mengurangi stok sebanyak satu dosis (tidak bisa di bawah 0) dan menyelesaikan misi *Catat minum obat*.",
-             response_model=IntakeOut, responses=errors(401, 404))
-def log_intake(medicine_id: int, user=Depends(current_user), db=Depends(get_db)):
+             description=(
+                 "Mengurangi stok sebanyak satu dosis (tidak bisa di bawah 0) dan menyelesaikan misi *Catat minum obat*.\n\n"
+                 "**Pengaman salah pencet:**\n"
+                 "- **409** bila catatan hari ini sudah sama dengan jadwal (`intakes_per_day`). Ditolak walau `confirm=true`.\n"
+                 "- **428** bila jarak dari catatan terakhir terlalu dekat (setengah jarak ideal, misalnya 4 jam untuk 3x sehari). "
+                 "Kirim ulang dengan `?confirm=true` bila memang sudah diminum.\n"
+                 "- Catatan bisa dibatalkan lewat `DELETE .../intakes/last` maksimal 10 menit setelah dicatat.\n\n"
+                 "Batas memakai jadwal yang diisi pengguna dari resep/label, bukan dosis maksimal medis."
+             ),
+             response_model=IntakeOut, responses=errors(401, 404, 409, 428))
+def log_intake(
+    medicine_id: int,
+    confirm: bool = Query(False, description="true = tetap catat walau jaraknya dekat dari catatan terakhir"),
+    user=Depends(current_user),
+    db=Depends(get_db),
+):
     row = db.execute(
         "SELECT * FROM medicines WHERE id = ? AND user_id = ?", (medicine_id, user["id"])
     ).fetchone()
     if row is None:
         raise HTTPException(404, "Obat tidak ditemukan")
+    now = datetime.now(WIB)
+    taken = _intakes_today(db, user["id"], medicine_id)
+    last = _last_intake(db, user["id"], medicine_id)
+    hours_since = (now - datetime.fromisoformat(last["taken_at"])).total_seconds() / 3600 if last else None
+    check = domain.intake_check(taken_today=len(taken), intakes_per_day=row["intakes_per_day"],
+                                hours_since_last=hours_since)
+    if check == "limit":
+        raise HTTPException(409, (
+            f"Kamu sudah mencatat {row['name']} {len(taken)} dari {row['intakes_per_day']} kali hari ini. "
+            "Kalau jadwal dari dokter berbeda, hapus obat ini lalu tambahkan lagi dengan jadwal yang benar."
+        ))
+    if check == "too_soon" and not confirm:
+        minutes = round(hours_since * 60)
+        ago = f"{minutes} menit" if minutes < 60 else f"{round(hours_since, 1):g} jam"
+        raise HTTPException(428, (
+            f"Kamu baru mencatat {row['name']} {ago} lalu. Yakin sudah minum lagi?"
+        ))
     stock = max(0.0, row["stock_units"] - row["dose_per_intake"])
-    taken_at = datetime.now(WIB).isoformat(timespec="seconds")
+    taken_at = now.isoformat(timespec="seconds")
     db.execute("UPDATE medicines SET stock_units = ? WHERE id = ?", (stock, medicine_id))
     db.execute(
         "INSERT INTO intake_logs (user_id, medicine_id, taken_at) VALUES (?, ?, ?)",
@@ -464,7 +555,39 @@ def log_intake(medicine_id: int, user=Depends(current_user), db=Depends(get_db))
         "stock_units": stock,
         "days_left": med["days_left"],
         "taken_at": taken_at,
+        "taken_today": len(taken) + 1,
+        "intakes_per_day": row["intakes_per_day"],
+        "undo_until": (now + timedelta(minutes=domain.UNDO_WINDOW_MINUTES)).isoformat(timespec="seconds"),
         "points_earned": record_activity(db, user["id"], "intake"),
+    }
+
+
+@router.delete("/medicines/{medicine_id}/intakes/last", tags=["obat"], summary="Batalkan catatan minum obat terakhir",
+               description="Untuk salah pencet. Menghapus catatan terakhir dan mengembalikan stok, "
+                           "maksimal 10 menit setelah dicatat. Poin yang sudah didapat tidak dikurangi.",
+               response_model=IntakeUndoOut, responses=errors(401, 404, 409))
+def undo_intake(medicine_id: int, user=Depends(current_user), db=Depends(get_db)):
+    row = db.execute(
+        "SELECT * FROM medicines WHERE id = ? AND user_id = ?", (medicine_id, user["id"])
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Obat tidak ditemukan")
+    last = _last_intake(db, user["id"], medicine_id)
+    if last is None:
+        raise HTTPException(404, "Belum ada catatan minum obat ini")
+    age = datetime.now(WIB) - datetime.fromisoformat(last["taken_at"])
+    if age > timedelta(minutes=domain.UNDO_WINDOW_MINUTES):
+        raise HTTPException(409, f"Catatan hanya bisa dibatalkan maksimal {domain.UNDO_WINDOW_MINUTES} menit setelah dicatat")
+    stock = row["stock_units"] + row["dose_per_intake"]
+    db.execute("DELETE FROM intake_logs WHERE id = ?", (last["id"],))
+    db.execute("UPDATE medicines SET stock_units = ? WHERE id = ?", (stock, medicine_id))
+    db.commit()
+    med = _with_days({**dict(row), "stock_units": stock})
+    return {
+        "medicine_id": medicine_id,
+        "stock_units": stock,
+        "days_left": med["days_left"],
+        "taken_today": len(_intakes_today(db, user["id"], medicine_id)),
     }
 
 
@@ -665,7 +788,8 @@ def unlink_teduh(user=Depends(current_user), db=Depends(get_db)):
             description=(
                 "Menggabungkan mood 7 hari dan WHO-5 dari Teduh dengan skor tidur kota dari TidurKu. "
                 "Bila salah satu API mati, bagian itu berstatus `unavailable` dan bagian lain tetap tampil. "
-                "Bila Teduh menjawab 403, Kode Teduh dihapus (status `consent_revoked`)."
+                "Bila Teduh menjawab 403, Kode Teduh dihapus (status `consent_revoked`). "
+                "`medicine_notes` mencocokkan efek obat pengguna (kantuk, sulit tidur, mood) dengan data kedua partner."
             ),
             response_model=WellbeingOut, responses=errors(401))
 def wellbeing(user=Depends(current_user), db=Depends(get_db)):
@@ -699,12 +823,15 @@ def wellbeing(user=Depends(current_user), db=Depends(get_db)):
             tidurku = {"status": "unavailable", "city": city}
 
     mood, who5 = teduh.get("average_mood_7d"), teduh.get("latest_who5")
+    meds = [_with_days(m) for m in _meds(db, user["id"])]
     return {
         "teduh": teduh,
         "tidurku": tidurku,
         "message": domain.wellbeing_message(mood, tidurku.get("average_score")),
         "show_support": domain.needs_support(mood, who5),
         "support_url": SUPPORT_URL,
+        "medicine_notes": domain.medicine_notes(meds, mood, tidurku.get("average_score")),
+        "medicine_disclaimer": domain.MEDICINE_DISCLAIMER,
         "points_earned": record_activity(db, user["id"], "wellbeing_check"),
     }
 

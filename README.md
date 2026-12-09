@@ -80,6 +80,10 @@ Kalau mau coba endpoint yang butuh login, pakai akun uji ini:
 | GET    | `/api/medicines`             | JWT     | daftar obat                                 |
 | POST   | `/api/medicines`             | JWT     | tambah obat                                 |
 | DELETE | `/api/medicines/{id}`        | JWT     | hapus obat                                  |
+| POST   | `/api/medicines/{id}/intakes` | JWT    | catat minum obat (ada batas harian)         |
+| DELETE | `/api/medicines/{id}/intakes/last` | JWT | batalkan catatan terakhir (maks 10 menit) |
+| GET    | `/api/medicine-catalog?q=`   | JWT     | cari nama obat + kategori + efek samping    |
+| GET    | `/api/wellbeing`             | JWT     | mood (Teduh), tidur (TidurKu), efek obat    |
 | GET    | `/api/readiness`             | JWT     | skor risiko + saran stok (fitur utama)      |
 | GET    | `/api/public/risk?lat=&lon=` | API key | skor risiko per lokasi, untuk kelompok lain |
 
@@ -91,7 +95,8 @@ Kode status yang mungkin keluar:
 | 400       | profil belum diisi (lokasi kosong)      |
 | 401       | token atau API key salah / tidak ada    |
 | 404       | data tidak ditemukan                    |
-| 409       | email sudah terdaftar                   |
+| 409       | email sudah terdaftar, atau jatah minum obat hari ini sudah habis |
+| 428       | jarak minum obat terlalu dekat, kirim ulang dengan `?confirm=true` |
 | 422       | format input salah                      |
 | 429       | terlalu banyak request, tunggu sebentar |
 | 503       | Open-Meteo sedang tidak bisa dihubungi  |
@@ -174,6 +179,24 @@ Contoh angka di atas diambil dari hasil tes kami untuk Bandung tanggal 22 Novemb
 6. Sisa stok = stok / (dosis x frekuensi per hari), diambil dari obat yang paling cepat habis. Kalau risikonya sedang atau tinggi dan stok kurang dari 7 hari, pengguna dapat saran untuk menambah stok.
 
 Endpoint `/api/public/risk` memakai rumus yang sama tanpa pengali kerentanan, karena tidak ada data pengguna di sana.
+
+## Kategori Obat dan Pengaman Minum Obat
+
+**Kategori dan efek samping.** Katalog obat (`core-service/app/catalog.py`) memberi tiap obat kategori `fisik` atau `mental` dan efek umum dari label obat: `kantuk`, `susah_tidur`, `pola_tidur`, atau `mood`. Kategori obat yang tidak ada di katalog dipilih sendiri oleh pengguna. Di `/api/wellbeing`, efek ini dicocokkan dengan data partner:
+
+- skor tidur TidurKu di bawah 60 dan obat bisa mengganggu tidur → catatan ditautkan ke TidurKu
+- rata-rata mood Teduh di bawah 3 dan obat bisa memengaruhi mood → catatan ditautkan ke Teduh
+
+Pesannya hanya mengajak bertanya ke dokter atau apoteker, tidak pernah menyuruh mengubah dosis atau berhenti minum obat.
+
+**Pengaman catat minum obat.**
+
+1. Aplikasi meminta konfirmasi sebelum mencatat.
+2. Server menolak (409) bila catatan hari ini sudah sama dengan jadwal `intakes_per_day`.
+3. Server meminta konfirmasi (428) bila jarak dari catatan terakhir kurang dari setengah jarak ideal (misalnya 4 jam untuk 3x sehari).
+4. Catatan bisa dibatalkan maksimal 10 menit, dan stok dikembalikan.
+
+Batasnya memakai jadwal yang diisi pengguna dari resep atau label, bukan dosis maksimal medis. Healthify bukan alat diagnosis atau resep.
 
 ## Menjalankan Sendiri
 

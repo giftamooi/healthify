@@ -189,3 +189,68 @@ def wellbeing_message(avg_mood: float | None, sleep_score: float | None) -> str:
     if avg_mood is None and sleep_score is None:
         return "Hubungkan Teduh untuk melihat kondisimu di sini."
     return "Kondisimu minggu ini cukup baik. Pertahankan, ya!"
+
+
+# ---------- efek samping obat x data partner ----------
+LOW_MOOD = 3          # rata-rata mood Teduh 1-5, di bawah ini dianggap turun
+LOW_SLEEP_SCORE = 60  # skor tidur TidurKu 0-100, di bawah ini dianggap rendah
+MEDICINE_DISCLAIMER = (
+    "Info efek samping umum dari label obat, bukan saran medis. "
+    "Jangan mengubah dosis atau menghentikan obat tanpa bertanya ke dokter atau apoteker."
+)
+
+
+def medicine_notes(meds: list[dict], avg_mood: float | None, sleep_score: float | None) -> list[dict]:
+    """Cocokkan efek obat pengguna dengan data Teduh (mood) dan TidurKu (tidur).
+
+    `meds` berisi dict dengan kunci name, effects (list), dan side_effects (list teks).
+    Setiap obat yang punya efek tetap muncul (related_to = null). Bila data partner
+    menunjukkan tidur rendah atau mood turun, catatannya ditautkan ke partner itu.
+    """
+    low_sleep = sleep_score is not None and sleep_score < LOW_SLEEP_SCORE
+    low_mood = avg_mood is not None and avg_mood < LOW_MOOD
+    notes = []
+    for m in meds:
+        effects = set(m.get("effects") or [])
+        if not effects:
+            continue
+        name, effect_text = m["name"], ", ".join(m["side_effects"])
+        if low_mood and "mood" in effects:
+            text = (f"Mood-mu minggu ini sedang turun, dan {name} {effect_text}. "
+                    "Ceritakan ke doktermu, jangan menghentikan obat sendiri.")
+            related = "teduh"
+        elif low_sleep and effects & {"susah_tidur", "pola_tidur"}:
+            text = (f"Skor tidur di kotamu sedang rendah, dan {name} {effect_text}. "
+                    "Bila tidurmu terganggu, tanyakan ke apoteker atau dokter.")
+            related = "tidurku"
+        else:
+            text = f"{name} {effect_text}."
+            related = None
+        notes.append({"medicine": name, "category": m.get("category"), "effects": sorted(effects),
+                      "text": text, "related_to": related})
+    # yang terkait data partner tampil lebih dulu
+    return sorted(notes, key=lambda n: n["related_to"] is None)
+
+
+# ---------- pengaman catat minum obat ----------
+UNDO_WINDOW_MINUTES = 10
+
+
+def min_gap_hours(intakes_per_day: int) -> float:
+    """Jarak minimal sebelum muncul peringatan: setengah dari jarak ideal antar minum.
+
+    1x sehari -> 12 jam, 2x -> 6 jam, 3x -> 4 jam, 4x -> 3 jam.
+    """
+    return 24 / intakes_per_day / 2
+
+
+def intake_check(*, taken_today: int, intakes_per_day: int, hours_since_last: float | None) -> str:
+    """Kembalikan 'ok', 'limit' (jatah hari ini habis), atau 'too_soon' (perlu konfirmasi).
+
+    Batasnya adalah jadwal yang diisi pengguna dari resep/label, bukan dosis maksimal medis.
+    """
+    if taken_today >= intakes_per_day:
+        return "limit"
+    if hours_since_last is not None and hours_since_last < min_gap_hours(intakes_per_day):
+        return "too_soon"
+    return "ok"

@@ -178,14 +178,15 @@ export function Banner({ icon = 'wifi-off', message, tone = 'dark' }) {
 }
 
 // Pesan sukses melayang; points > 0 menampilkan "+10 daun"
-export function Toast({ message, points, onHide, bottom = 20 }) {
+// actionLabel + onAction: tombol kecil di toast, contoh "Batalkan" setelah catat minum obat
+export function Toast({ message, points, onHide, bottom = 20, actionLabel, onAction, duration }) {
   const opacity = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     if (!message) return undefined;
     Animated.timing(opacity, { toValue: 1, duration: 180, useNativeDriver: true }).start();
     const t = setTimeout(() => {
       Animated.timing(opacity, { toValue: 0, duration: 180, useNativeDriver: true }).start(() => onHide?.());
-    }, 2600);
+    }, duration ?? (actionLabel ? 6000 : 2600));
     return () => clearTimeout(t);
   }, [message]);
   if (!message) return null;
@@ -198,6 +199,12 @@ export function Toast({ message, points, onHide, bottom = 20 }) {
           <Text style={{ fontFamily: font.black, fontSize: 15, color: colors.sun }}>+{points}</Text>
           <Icon name="leaf" size={16} color={colors.sun} />
         </View>
+      ) : null}
+      {actionLabel ? (
+        <Pressable onPress={onAction} accessibilityRole="button" accessibilityLabel={actionLabel} hitSlop={8}
+          style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.15)' }}>
+          <Text style={{ fontFamily: font.black, fontSize: 14, color: colors.sun }}>{actionLabel}</Text>
+        </Pressable>
       ) : null}
     </Animated.View>
   );

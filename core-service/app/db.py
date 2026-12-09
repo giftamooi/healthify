@@ -22,7 +22,9 @@ CREATE TABLE IF NOT EXISTS medicines (
     name             TEXT NOT NULL,
     dose_per_intake  REAL NOT NULL,
     intakes_per_day  INTEGER NOT NULL,
-    stock_units      REAL NOT NULL
+    stock_units      REAL NOT NULL,
+    unit             TEXT,
+    category         TEXT
 );
 -- Catatan minum obat (dipakai misi harian dan riwayat)
 CREATE TABLE IF NOT EXISTS intake_logs (
@@ -73,6 +75,8 @@ def init_db() -> None:
     med_cols = {r[1] for r in conn.execute("PRAGMA table_info(medicines)")}
     if "unit" not in med_cols:
         conn.execute("ALTER TABLE medicines ADD COLUMN unit TEXT")
+    if "category" not in med_cols:
+        conn.execute("ALTER TABLE medicines ADD COLUMN category TEXT")  # fisik | mental
     conn.commit()
     conn.close()
 

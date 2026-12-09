@@ -79,7 +79,8 @@ def test_intake_reduces_stock_and_completes_quest(client):
     assert med["days_left"] == 3.0 and med["points_earned"] == 10
     r = client.post(f"/api/medicines/{med['id']}/intakes", headers=h).json()
     assert r["stock_units"] == 5 and r["points_earned"] == 10
-    assert client.post(f"/api/medicines/{med['id']}/intakes", headers=h).json()["points_earned"] == 0
+    # catatan kedua yang terlalu dekat butuh konfirmasi
+    assert client.post(f"/api/medicines/{med['id']}/intakes?confirm=true", headers=h).json()["points_earned"] == 0
     quests = client.get("/api/quests/today", headers=h).json()["quests"]
     assert next(q for q in quests if q["id"] == "intake")["done"] is True
     assert any(q["id"] == "pharmacy_check" for q in quests)  # stok < 7 hari
@@ -185,7 +186,92 @@ def test_unlink_teduh(client):
 
 def test_medicine_catalog_search_and_unit_saved(client):
     h = login(client)
-    assert client.get("/api/medicine-catalog?q=salb", headers=h).json()[0] == {"name": "Salbutamol", "form": "Inhaler", "unit": "semprot"}
+    assert client.get("/api/medicine-catalog?q=salb", headers=h).json()[0] == {
+        "name": "Salbutamol", "form": "Inhaler", "unit": "semprot", "category": "fisik", "effects": [], "side_effects": []}
     assert client.get("/api/medicine-catalog?q=zzz", headers=h).json() == []
     med = client.post("/api/medicines", headers=h, json={"name": "Salbutamol", "unit": "semprot", "dose_per_intake": 1, "intakes_per_day": 2, "stock_units": 6}).json()
     assert med["unit"] == "semprot"
+
+
+# ---------- kategori & efek samping obat ----------
+def test_catalog_has_mental_category_and_side_effects(client):
+    h = login(client)
+    item = client.get("/api/medicine-catalog?q=sertra", headers=h).json()[0]
+    assert item["category"] == "mental" and "mood" in item["effects"] and item["side_effects"]
+
+
+def test_medicine_category_from_catalog_or_manual(client):
+    h = login(client)
+    a = client.post("/api/medicines", headers=h, json={"name": "melatonin", "dose_per_intake": 1, "intakes_per_day": 1, "stock_units": 10}).json()
+    assert a["category"] == "mental" and a["effects"] == ["kantuk"]
+    b = client.post("/api/medicines", headers=h, json={"name": "Obat racikan", "dose_per_intake": 1, "intakes_per_day": 1, "stock_units": 10}).json()
+    assert b["category"] == "fisik" and b["effects"] == []
+    c = client.post("/api/medicines", headers=h, json={"name": "Obat racikan", "category": "mental", "dose_per_intake": 1, "intakes_per_day": 1, "stock_units": 10}).json()
+    assert c["category"] == "mental"
+    bad = client.post("/api/medicines", headers=h, json={"name": "X", "category": "lain", "dose_per_intake": 1, "intakes_per_day": 1, "stock_units": 1})
+    assert bad.status_code == 422
+
+
+def test_wellbeing_matches_medicine_effects_with_partners(client, monkeypatch):
+    h = with_profile(client)
+    client.put("/api/integrations/teduh", headers=h, json={"code": TEDUH_CODE})
+    monkeypatch.setattr(partners, "tidurku_city", lambda city: {"average_score": 50, "sample_size": 12, "period_days": 7})
+    for name in ["Sertraline", "Pseudoefedrin", "Cetirizine", "Paracetamol"]:
+        client.post("/api/medicines", headers=h, json={"name": name, "dose_per_intake": 1, "intakes_per_day": 1, "stock_units": 10})
+    r = client.get("/api/wellbeing", headers=h).json()
+    notes = {n["medicine"]: n for n in r["medicine_notes"]}
+    assert notes["Sertraline"]["related_to"] == "teduh"        # mood 2.6 < 3
+    assert notes["Pseudoefedrin"]["related_to"] == "tidurku"   # skor tidur 50 < 60
+    assert notes["Cetirizine"]["related_to"] is None           # info umum
+    assert "Paracetamol" not in notes
+    assert r["medicine_notes"][-1]["medicine"] == "Cetirizine"  # info umum di belakang
+    assert "bukan saran medis" in r["medicine_disclaimer"]
+
+
+# ---------- pengaman minum obat ----------
+def _med(client, h, per_day):
+    return client.post("/api/medicines", headers=h, json={
+        "name": "Cetirizine", "dose_per_intake": 1, "intakes_per_day": per_day, "stock_units": 10}).json()
+
+
+def test_intake_blocked_after_daily_limit(client):
+    h = login(client)
+    med = _med(client, h, 1)
+    assert client.post(f"/api/medicines/{med['id']}/intakes", headers=h).status_code == 201
+    r = client.post(f"/api/medicines/{med['id']}/intakes?confirm=true", headers=h)
+    assert r.status_code == 409 and "1 dari 1" in r.json()["detail"]
+    assert client.get("/api/medicines", headers=h).json()[0]["stock_units"] == 9
+
+
+def test_intake_too_soon_needs_confirmation(client):
+    h = login(client)
+    med = _med(client, h, 3)
+    first = client.post(f"/api/medicines/{med['id']}/intakes", headers=h).json()
+    assert first["taken_today"] == 1 and first["intakes_per_day"] == 3 and first["undo_until"]
+    r = client.post(f"/api/medicines/{med['id']}/intakes", headers=h)
+    assert r.status_code == 428 and "Yakin" in r.json()["detail"]
+    assert client.post(f"/api/medicines/{med['id']}/intakes?confirm=true", headers=h).json()["taken_today"] == 2
+    assert client.get("/api/medicines", headers=h).json()[0]["taken_today"] == 2
+
+
+def test_undo_last_intake_returns_stock(client):
+    h = login(client)
+    med = _med(client, h, 2)
+    assert client.delete(f"/api/medicines/{med['id']}/intakes/last", headers=h).status_code == 404
+    client.post(f"/api/medicines/{med['id']}/intakes", headers=h)
+    r = client.delete(f"/api/medicines/{med['id']}/intakes/last", headers=h).json()
+    assert r["stock_units"] == 10 and r["taken_today"] == 0
+    # setelah dibatalkan, jatah hari ini kembali
+    assert client.post(f"/api/medicines/{med['id']}/intakes", headers=h).status_code == 201
+
+
+def test_undo_rejected_after_window(client):
+    from app.db import _db_path
+    import sqlite3
+    h = login(client)
+    med = _med(client, h, 2)
+    client.post(f"/api/medicines/{med['id']}/intakes", headers=h)
+    conn = sqlite3.connect(_db_path())
+    conn.execute("UPDATE intake_logs SET taken_at = '2020-01-01T08:00:00+07:00'")
+    conn.commit(); conn.close()
+    assert client.delete(f"/api/medicines/{med['id']}/intakes/last", headers=h).status_code == 409

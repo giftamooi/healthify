@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
-import { Button, Header, Icon, Screen, TextField } from '../components/ui';
+import { Button, Chip, Header, Icon, Screen, TextField } from '../components/ui';
 import Kapsi from '../components/Kapsi';
 import MedicinePicker from '../components/MedicinePicker';
 import { api } from '../api/ApiService';
@@ -11,7 +11,7 @@ import { setFlash } from '../utils/flash';
 
 export default function AddMedicineScreen({ navigation }) {
   const { token } = useAuth();
-  const [form, setForm] = useState({ name: '', unit: null, medForm: null, dose: '', perDay: 1, stock: '' });
+  const [form, setForm] = useState({ name: '', unit: null, medForm: null, dose: '', perDay: 1, stock: '', category: 'fisik', sideEffects: [] });
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -34,6 +34,7 @@ export default function AddMedicineScreen({ navigation }) {
         dose_per_intake: toNumber(form.dose),
         intakes_per_day: form.perDay,
         stock_units: toNumber(form.stock),
+        category: form.category,
       });
       setFlash({ message: `${name} ditambahkan`, points: res.points_earned });
       navigation.goBack();
@@ -51,7 +52,26 @@ export default function AddMedicineScreen({ navigation }) {
             right={<Kapsi size={76} pose="clipboard" />} />
           <View style={{ flex: 1, paddingHorizontal: 20, paddingTop: 4, paddingBottom: 24, gap: 14 }}>
             <MedicinePicker value={form.name} form={form.medForm} error={errors.name}
-              onChange={(m) => setForm((f) => ({ ...f, name: m.name, unit: m.unit, medForm: m.form }))} />
+              onChange={(m) => setForm((f) => ({
+                ...f, name: m.name, unit: m.unit, medForm: m.form,
+                // dari katalog: kategori & efek ikut terisi; diketik manual: kategori tetap pilihan pengguna
+                category: m.category || f.category, sideEffects: m.side_effects || [],
+              }))} />
+            <View style={{ gap: 6 }}>
+              <Text style={text.label}>Kategori obat</Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <Chip label="Fisik" icon="activity" selected={form.category === 'fisik'} onPress={() => set('category')('fisik')} />
+                <Chip label="Mental" icon="smile" selected={form.category === 'mental'} onPress={() => set('category')('mental')} />
+              </View>
+              {form.sideEffects.length ? (
+                <View style={{ padding: 12, borderRadius: 14, backgroundColor: colors.purpleTint, flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
+                  <Icon name="moon" size={18} color={colors.purple} />
+                  <Text style={{ flex: 1, fontFamily: font.bold, fontSize: 13, lineHeight: 18, color: colors.purple }}>
+                    Menurut label, obat ini {form.sideEffects.join(' dan ')}. Kapsi akan mencocokkannya dengan data tidur dan mood-mu. Bukan saran medis.
+                  </Text>
+                </View>
+              ) : null}
+            </View>
             <TextField label="Dosis per minum" placeholder="contoh: 1" keyboardType="decimal-pad" value={form.dose}
               onChangeText={set('dose')} error={errors.dose} help={form.unit ? `Berapa ${form.unit} tiap kali minum` : 'Unit tiap kali minum (tablet, semprot, dll.)'} />
             <View style={{ gap: 6 }}>

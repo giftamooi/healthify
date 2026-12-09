@@ -22,6 +22,8 @@ export default function MedicinesScreen({ navigation }) {
   const [toDelete, setToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [taking, setTaking] = useState(null);
+  const [toTake, setToTake] = useState(null); // obat yang menunggu konfirmasi "sudah diminum"
+  const [warn, setWarn] = useState(null);     // { med, message } bila server membalas 428 (terlalu dekat)
   const medsRef = useRef(null);
 
   const load = async () => {
@@ -45,16 +47,42 @@ export default function MedicinesScreen({ navigation }) {
     load();
   }, [token]));
 
-  const takeDose = async (m) => {
+  // Pengaman salah pencet: konfirmasi dulu -> server cek jatah harian (409) dan jarak minum (428)
+  const takeDose = async (m, confirm = false) => {
     setTaking(m.id);
     try {
-      const r = await api.logIntake(token, m.id);
-      setToast({ message: `${m.name} dicatat diminum`, points: r.points_earned });
+      const r = await api.logIntake(token, m.id, confirm);
+      setToTake(null);
+      setWarn(null);
+      setToast({
+        message: `${m.name} dicatat (${r.taken_today}/${r.intakes_per_day} hari ini)`,
+        points: r.points_earned,
+        actionLabel: 'Batalkan',
+        onAction: () => undoDose(m),
+      });
       load();
     } catch (e) {
-      setToast({ message: `Gagal mencatat: ${e.message}` });
+      setToTake(null);
+      if (e.status === 428) {
+        setWarn({ med: m, message: e.message });
+      } else {
+        setWarn(null);
+        setToast({ message: e.status === 409 ? e.message : `Gagal mencatat: ${e.message}` });
+        load();
+      }
     } finally {
       setTaking(null);
+    }
+  };
+
+  const undoDose = async (m) => {
+    setToast(null);
+    try {
+      await api.undoIntake(token, m.id);
+      setToast({ message: `Catatan ${m.name} dibatalkan, stok dikembalikan` });
+      load();
+    } catch (e) {
+      setToast({ message: `Gagal membatalkan: ${e.message}` });
     }
   };
 
@@ -112,7 +140,7 @@ export default function MedicinesScreen({ navigation }) {
         ) : null}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} colors={[colors.primary]} />}
         renderItem={({ item }) => (
-          <MedicineCard med={item} busy={taking === item.id} onTake={() => takeDose(item)} onDelete={() => setToDelete(item)} />
+          <MedicineCard med={item} busy={taking === item.id} onTake={() => setToTake(item)} onDelete={() => setToDelete(item)} />
         )}
       />
     );
@@ -128,18 +156,30 @@ export default function MedicinesScreen({ navigation }) {
           <Button title="Tambah obat" icon="plus" onPress={() => navigation.navigate('AddMedicine')}
             style={{ position: 'absolute', right: 20, bottom: 18, borderRadius: 28, height: 56 }} />
         ) : null}
-        <Toast message={toast?.message} points={toast?.points} onHide={() => setToast(null)} bottom={86} />
+        <Toast message={toast?.message} points={toast?.points} onHide={() => setToast(null)} bottom={86}
+          actionLabel={toast?.actionLabel} onAction={toast?.onAction} />
       </View>
       <ConfirmDialog visible={!!toDelete} busy={deleting}
         title={`Hapus ${toDelete?.name ?? ''}?`}
         message="Data stok obat ini akan dihapus dan skor kesiapan dihitung ulang."
         onConfirm={confirmDelete} onCancel={() => setToDelete(null)} />
+      <ConfirmDialog visible={!!toTake} busy={taking === toTake?.id} pose="clipboard" variant="primary"
+        title={`Catat minum ${toTake?.name ?? ''}?`}
+        message={toTake ? `${formatDays(toTake.dose_per_intake)} ${toTake.unit || 'dosis'} · hari ini sudah ${toTake.taken_today ?? 0} dari ${toTake.intakes_per_day} kali` : ''}
+        confirmLabel="Ya, sudah" onConfirm={() => takeDose(toTake)} onCancel={() => setToTake(null)} />
+      <ConfirmDialog visible={!!warn} busy={taking === warn?.med.id} pose="sad" variant="danger"
+        title="Tunggu dulu"
+        message={`${warn?.message ?? ''}\nIkuti jadwal dari dokter atau label obat.`}
+        confirmLabel="Tetap catat" onConfirm={() => takeDose(warn.med, true)} onCancel={() => setWarn(null)} />
     </Screen>
   );
 }
 
 function MedicineCard({ med, onTake, onDelete, busy }) {
   const low = med.days_left != null && med.days_left < LOW_STOCK_DAYS;
+  const takenToday = med.taken_today ?? 0;
+  const doneToday = takenToday >= med.intakes_per_day;
+  const mental = med.category === 'mental';
   const tone = low ? colors.red : colors.primary;
   return (
     <Card style={{ padding: 14, gap: 10 }}>
@@ -153,8 +193,20 @@ function MedicineCard({ med, onTake, onDelete, busy }) {
                 <Text style={{ fontFamily: font.black, fontSize: 12, color: colors.red }}>Menipis</Text>
               </View>
             ) : null}
+            <View style={{ height: 24, paddingHorizontal: 9, borderRadius: 12, justifyContent: 'center',
+              backgroundColor: mental ? colors.purpleTint : colors.blueTint }}>
+              <Text style={{ fontFamily: font.black, fontSize: 12, color: mental ? colors.purple : colors.blue }}>
+                {mental ? 'Mental' : 'Fisik'}
+              </Text>
+            </View>
           </View>
           <Text style={text.help}>{formatDays(med.dose_per_intake)} {med.unit || 'dosis'} × {med.intakes_per_day}/hari · stok {formatDays(med.stock_units)}</Text>
+          {med.side_effects?.length ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
+              <Icon name="moon" size={13} color={colors.purple} />
+              <Text style={[text.help, { flex: 1, color: colors.purple }]}>{med.side_effects.join(', ')}</Text>
+            </View>
+          ) : null}
         </View>
         <Pressable onPress={onDelete} accessibilityRole="button" accessibilityLabel={`Hapus ${med.name}`} hitSlop={6}
           style={{ width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' }}>
@@ -165,8 +217,9 @@ function MedicineCard({ med, onTake, onDelete, busy }) {
         <ProgressBar pct={stockPct(med.days_left)} color={low ? colors.red : colors.leaf} />
         <Text style={{ fontFamily: font.black, fontSize: 13, color: tone, minWidth: 64, textAlign: 'right' }}>±{formatDays(med.days_left)} hari</Text>
       </View>
-      <Button title="Sudah diminum" icon="check" variant="secondary" height={44} loading={busy} onPress={onTake}
-        disabled={med.stock_units <= 0} />
+      <Button title={doneToday ? `Jatah hari ini selesai (${takenToday}/${med.intakes_per_day})` : `Sudah diminum (${takenToday}/${med.intakes_per_day})`}
+        icon="check" variant="secondary" height={44} loading={busy} onPress={onTake}
+        disabled={med.stock_units <= 0 || doneToday} />
     </Card>
   );
 }
