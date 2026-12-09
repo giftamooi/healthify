@@ -14,6 +14,7 @@ MIRRORS = [
 ]
 USER_AGENT = "TugasBesar-TST/1.0 (kelompok-healthify)"
 CACHE_TTL_SECONDS = 3600
+EMPTY_TTL_SECONDS = 300
 MAX_RESULTS = 20
 ATTRIBUTION = "© kontributor OpenStreetMap"
 _cache: dict[tuple, tuple[float, list[dict]]] = {}
@@ -83,10 +84,16 @@ def nearby(lat: float, lon: float, radius_m: int = 3000) -> list[dict]:
         try:
             resp = httpx.post(url, data={"data": query}, headers={"User-Agent": USER_AGENT}, timeout=25)
             resp.raise_for_status()
-            result = parse_elements(resp.json()["elements"], lat, lon)
+            data = resp.json()
+            # Overpass yang sibuk tetap membalas 200, tetapi dengan "remark" (misalnya query timed out)
+            # dan daftar kosong. Itu bukan "tidak ada apotek", jadi coba server berikutnya.
+            if data.get("remark"):
+                raise ValueError(data["remark"])
+            result = parse_elements(data["elements"], lat, lon)
         except (httpx.HTTPError, KeyError, ValueError) as exc:
             last_error = f"{url}: {exc}"
             continue
-        _cache[key] = (time.time(), result)
+        # Hasil kosong hanya disimpan sebentar, supaya cepat dicoba lagi
+        _cache[key] = (time.time() if result else time.time() - CACHE_TTL_SECONDS + EMPTY_TTL_SECONDS, result)
         return result
     raise PharmacyUnavailable(last_error)

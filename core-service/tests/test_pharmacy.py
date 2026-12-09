@@ -39,3 +39,44 @@ def test_falls_back_to_second_server(monkeypatch):
     monkeypatch.setattr(pharmacy.httpx, "post", fake_post)
     out = pharmacy.nearby(-6.89, 107.61, 3000)
     assert len(calls) == 2 and out[0]["id"] == "node-7"
+
+
+def test_busy_server_with_remark_is_not_empty_result(monkeypatch):
+    """Overpass sibuk membalas 200 + remark + daftar kosong. Harus coba server berikutnya."""
+    replies = [
+        {"remark": "runtime error: Query timed out", "elements": []},
+        {"elements": [{"type": "node", "id": 9, "lat": -6.89, "lon": 107.61, "tags": {"name": "Kimia"}}]},
+    ]
+
+    class Resp:
+        def __init__(self, body):
+            self.body = body
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self.body
+
+    pharmacy._cache.clear()
+    monkeypatch.setattr(pharmacy.httpx, "post", lambda url, **kw: Resp(replies.pop(0)))
+    out = pharmacy.nearby(-6.8, 107.6, 3000)
+    assert [p["id"] for p in out] == ["node-9"]
+    pharmacy._cache.clear()
+
+
+def test_empty_result_is_cached_only_briefly(monkeypatch):
+    class Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"elements": []}
+
+    pharmacy._cache.clear()
+    monkeypatch.setattr(pharmacy.httpx, "post", lambda url, **kw: Resp())
+    assert pharmacy.nearby(-6.7, 107.5, 3000) == []
+    saved_at = pharmacy._cache[(-6.7, 107.5, 3000)][0]
+    left = pharmacy.CACHE_TTL_SECONDS - (pharmacy.time.time() - saved_at)
+    assert left <= pharmacy.EMPTY_TTL_SECONDS + 1
+    pharmacy._cache.clear()
