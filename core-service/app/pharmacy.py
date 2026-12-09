@@ -8,12 +8,15 @@ import time
 
 import httpx
 
+# Urutan awal. Server yang terakhir berhasil dipindah ke depan (lihat nearby()).
+# overpass-api.de di belakang: jaringan hotspot STB sempat diblokir di sana.
 MIRRORS = [
-    "https://overpass-api.de/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
-    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+    "https://overpass-api.de/api/interpreter",
 ]
+MIRROR_TIMEOUT_SECONDS = 15
 FALLBACK_RADIUS_M = 10000  # bila radius awal kosong, cari yang terdekat sampai 10 km
 USER_AGENT = "TugasBesar-TST/1.0 (kelompok-healthify)"
 CACHE_TTL_SECONDS = 3600
@@ -83,19 +86,23 @@ def nearby(lat: float, lon: float, radius_m: int = 3000) -> list[dict]:
         f"out center 60;"
     )
     last_error = "tidak ada server"
-    for url in MIRRORS:
+    for url in list(MIRRORS):
         try:
-            resp = httpx.post(url, data={"data": query}, headers={"User-Agent": USER_AGENT}, timeout=25)
+            resp = httpx.post(url, data={"data": query}, headers={"User-Agent": USER_AGENT},
+                              timeout=MIRROR_TIMEOUT_SECONDS)
             resp.raise_for_status()
             data = resp.json()
             # Overpass yang sibuk tetap membalas 200, tetapi dengan "remark" (misalnya query timed out)
             # dan daftar kosong. Itu bukan "tidak ada apotek", jadi coba server berikutnya.
-            if data.get("remark"):
-                raise ValueError(data["remark"])
+            if data.get("remark") or data.get("error"):
+                raise ValueError(data.get("remark") or data.get("error"))
             result = parse_elements(data["elements"], lat, lon)
         except (httpx.HTTPError, KeyError, ValueError) as exc:
             last_error = f"{url}: {exc}"
             continue
+        # server yang berhasil dicoba paling dulu untuk permintaan berikutnya
+        MIRRORS.remove(url)
+        MIRRORS.insert(0, url)
         # Hasil kosong hanya disimpan sebentar, supaya cepat dicoba lagi
         _cache[key] = (time.time() if result else time.time() - CACHE_TTL_SECONDS + EMPTY_TTL_SECONDS, result)
         return result
