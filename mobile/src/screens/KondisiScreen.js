@@ -76,6 +76,48 @@ function MoodCard({ teduh }) {
   );
 }
 
+// Mood rata-rata warga kota dari Teduh (anonim, tanpa akun)
+function CityMoodCard({ c }) {
+  const ok = c.status === 'ok';
+  const notes = {
+    no_city: 'Isi kota di Profil kesehatan untuk melihat mood di kotamu.',
+    not_enough_data: 'Pengguna Teduh di kotamu belum cukup (minimal 5 orang).',
+    unsupported_city: 'Kotamu belum ada di daftar kota Teduh.',
+    unavailable: 'Teduh sedang tidak merespons. Coba lagi nanti.',
+    not_configured: 'Data Teduh belum tersedia.',
+  };
+  return (
+    <Card style={{ padding: 16, gap: 10 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <IconTile name="users" size={40} bg={colors.blueTint} fg={colors.blue} />
+        <View style={{ flex: 1 }}>
+          <Text style={text.h2}>Mood di kotamu</Text>
+          <Text style={text.help}>{c.city || 'Kota belum diisi'}</Text>
+        </View>
+        <SourceTag label="Teduh" bg={colors.blueTint} fg={colors.blue} />
+      </View>
+      {ok ? (
+        <>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <Text style={{ fontFamily: font.black, fontSize: 40, lineHeight: 46, color: colors.ink }}>
+              {c.average_mood == null ? '–' : formatDays(c.average_mood)}
+            </Text>
+            <View style={{ flex: 1 }}>
+              <ProgressBar pct={c.average_mood == null ? 0 : (c.average_mood / 5) * 100} color={colors.blue} track={colors.blueTint} />
+              <Text style={[text.help, { marginTop: 4 }]}>
+                rata-rata mood 7 hari / 5{c.mood_label ? ` · ${c.mood_label}` : ''}{c.users ? ` · ${c.users} pengguna` : ''}
+              </Text>
+            </View>
+          </View>
+          {c.average_who5 != null ? (
+            <Text style={text.help}>Rata-rata skor WHO-5 warga kotamu: {Math.round(c.average_who5)}/100</Text>
+          ) : null}
+        </>
+      ) : <Notice message={notes[c.status] || notes.not_configured} />}
+    </Card>
+  );
+}
+
 function SleepCard({ tidurku }) {
   const ok = tidurku.status === 'ok';
   const notes = {
@@ -227,6 +269,7 @@ export default function KondisiScreen({ navigation }) {
       <>
         <KapsiTip pose="heart" size={76} text={data.message} />
         {teduhPart}
+        {data.teduh_city ? <CityMoodCard c={data.teduh_city} /> : null}
         <SleepCard tidurku={data.tidurku} />
         {data.tidurku_personal ? <PersonalSleepCard p={data.tidurku_personal} onLink={() => navigation.navigate('HubungkanTidurku')} /> : null}
         <MedicineNotesCard notes={data.medicine_notes} disclaimer={data.medicine_disclaimer} />

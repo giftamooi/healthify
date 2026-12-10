@@ -230,6 +230,7 @@ Healthify bekerja sama dengan dua kelompok dari Set L. Ketiga kelompok saling me
   - Kode Teduh: pengguna menempel kodenya sendiri.
 - Pengguna tetap harus memberi izin untuk Healthify di aplikasi Teduh. Kalau izinnya dicabut, Teduh membalas 403 dan Healthify memutus hubungannya.
 - Data yang dipakai: `averageMood7Days`, `latestWho5Score`, `updatedAt`. Ditampilkan di tab Kondisi dan dicocokkan dengan efek obat (`mood`).
+- Mood per kota: `GET /partner/wellbeing-index?city={idKota}&days=7`, header `X-API-Key` yang sama. Tidak perlu akun Teduh. Kota diambil dari profil pengguna lalu diubah ke id kota Teduh (contoh "Bandung" jadi `bandung`). Data yang dipakai: `averageMood`, `averageWho5`, `users`. Teduh menyembunyikan angkanya kalau penggunanya kurang dari 5 (`available: false`), dan Healthify menampilkan bahwa datanya belum cukup. Kota yang tidak ada di daftar Teduh tidak dipanggil.
 - Batas dari Teduh: 60 permintaan per menit.
 
 ### Healthify memakai API TidurKu

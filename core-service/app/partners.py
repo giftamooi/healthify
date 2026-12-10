@@ -115,6 +115,42 @@ def teduh_summary(code: str) -> dict:
     }
 
 
+# Daftar id kota Teduh (sama dengan CITIES di Teduh). Kota lain tidak punya indeks.
+TEDUH_CITIES = {
+    "bandung", "jatinangor", "jakarta", "bogor", "depok", "cirebon", "semarang",
+    "yogyakarta", "surabaya", "malang", "denpasar", "medan",
+}
+
+
+class CityNotSupported(Exception):
+    """Kota ini tidak ada di daftar kota partner."""
+
+
+def teduh_city_id(city: str) -> str:
+    """"Kota Bandung" / "bandung " -> "bandung"."""
+    c = city.strip().lower()
+    for prefix in ("kota ", "kabupaten ", "kab. "):
+        if c.startswith(prefix):
+            c = c[len(prefix):]
+    return re.sub(r"[^a-z]", "", c)
+
+
+def teduh_city(city: str, days: int = 7) -> dict:
+    """GET /partner/wellbeing-index?city=&days= -> rata-rata mood dan WHO-5 satu kota (anonim, minimal 5 pengguna)."""
+    base, key = _teduh_conf()
+    city_id = teduh_city_id(city)
+    if city_id not in TEDUH_CITIES:
+        raise CityNotSupported(city)
+    data = _get("teduh", f"{base}/partner/wellbeing-index?city={quote(city_id)}&days={days}", key)
+    return {
+        "available": bool(data.get("available")),
+        "name": data.get("name") or city,
+        "users": data.get("users"),
+        "average_mood": data.get("averageMood"),
+        "average_who5": data.get("averageWho5"),
+    }
+
+
 class TeduhLoginFailed(Exception):
     """Email atau password Teduh salah."""
 

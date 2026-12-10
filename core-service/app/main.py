@@ -345,8 +345,19 @@ class TidurkuPersonalPart(BaseModel):
     fetched_at: str | None = Field(None, description="Kapan data terakhir diambil dari TidurKu")
 
 
+class TeduhCityPart(BaseModel):
+    status: str = Field(description="ok | no_city | not_enough_data | unsupported_city | unavailable | not_configured")
+    city: str | None = Field(None, description="Nama kota dari profil pengguna")
+    average_mood: float | None = Field(None, description="Rata-rata mood 7 hari warga kota itu, 1–5, anonim")
+    mood_label: str | None = None
+    average_who5: float | None = Field(None, description="Rata-rata WHO-5 terakhir warga kota itu, 0–100")
+    users: int | None = Field(None, description="Jumlah pengguna Teduh yang dihitung (minimal 5)")
+
+
 class WellbeingOut(BaseModel):
     teduh: TeduhPart
+    teduh_city: TeduhCityPart = Field(default_factory=lambda: TeduhCityPart(status="no_city"),
+        description="Mood rata-rata warga kota pengguna dari Teduh (anonim, tanpa akun)")
     tidurku: TidurkuPart
     tidurku_personal: TidurkuPersonalPart = Field(default_factory=lambda: TidurkuPersonalPart(status="not_connected"),
         description="Data tidur pribadi dari akun TidurKu pengguna (bila disambungkan)")
@@ -914,6 +925,24 @@ def unlink_teduh(user=Depends(current_user), db=Depends(get_db)):
     return Response(status_code=204)
 
 
+def _teduh_city_part(city: str | None) -> dict:
+    """Mood rata-rata warga satu kota dari Teduh. Anonim, tidak butuh akun Teduh."""
+    if not city:
+        return {"status": "no_city"}
+    try:
+        c = partners.teduh_city(city)
+    except partners.CityNotSupported:
+        return {"status": "unsupported_city", "city": city}
+    except partners.PartnerNotConfigured:
+        return {"status": "not_configured", "city": city}
+    except (partners.PartnerUnavailable, partners.ConsentRevoked):
+        return {"status": "unavailable", "city": city}
+    if not c["available"]:
+        return {"status": "not_enough_data", "city": c["name"]}
+    return {"status": "ok", "city": c["name"], "average_mood": c["average_mood"],
+            "mood_label": domain.mood_label(c["average_mood"]), "average_who5": c["average_who5"], "users": c["users"]}
+
+
 # ---------- TidurKu pribadi ----------
 TIDURKU_FRESH_SECONDS = 300  # data tidur dipakai ulang 5 menit sebelum diambil lagi
 
@@ -1098,6 +1127,7 @@ def wellbeing(user=Depends(current_user), db=Depends(get_db)):
     meds = [_with_days(m) for m in _meds(db, user["id"])]
     return {
         "teduh": teduh,
+        "teduh_city": _teduh_city_part(city),
         "tidurku": tidurku,
         "tidurku_personal": _tidurku_personal(db, user),
         "message": domain.wellbeing_message(mood, tidurku.get("average_score")),

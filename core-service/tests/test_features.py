@@ -27,6 +27,8 @@ def client(tmp_path, monkeypatch):
         "average_mood_7d": 2.6, "latest_who5": 48, "updated_at": "2026-12-07T10:00:00.000Z"})
     monkeypatch.setattr(partners, "tidurku_city", lambda city: {
         "average_score": 71, "sample_size": 12, "period_days": 7})
+    monkeypatch.setattr(partners, "teduh_city", lambda city, days=7: {
+        "available": True, "name": "Bandung", "users": 8, "average_mood": 3.6, "average_who5": 58.2})
     from app.main import app
 
     with TestClient(app) as c:
@@ -523,3 +525,50 @@ def test_teduh_login_never_logs_password(monkeypatch, caplog):
         assert partners.teduh_login("a@b.c", "rahasia-banget") == TEDUH_CODE
     assert sent["url"].endswith("/auth/login") and sent["body"]["password"] == "rahasia-banget"
     assert "rahasia-banget" not in caplog.text and "jwt-teduh" not in caplog.text and "a@b.c" not in caplog.text
+
+
+# ---------- mood per kota dari Teduh ----------
+def test_wellbeing_has_teduh_city_mood_without_account(client):
+    h = with_profile(client)
+    r = client.get("/api/wellbeing", headers=h).json()
+    assert r["teduh"]["status"] == "not_connected"
+    assert r["teduh_city"] == {"status": "ok", "city": "Bandung", "average_mood": 3.6, "mood_label": "Baik",
+                               "average_who5": 58.2, "users": 8}
+
+
+def test_teduh_city_states(client, monkeypatch):
+    h = with_profile(client)
+    monkeypatch.setattr(partners, "teduh_city", lambda city, days=7: {
+        "available": False, "name": "Bandung", "users": None, "average_mood": None, "average_who5": None})
+    assert client.get("/api/wellbeing", headers=h).json()["teduh_city"]["status"] == "not_enough_data"
+
+    def unsupported(city, days=7):
+        raise partners.CityNotSupported(city)
+
+    monkeypatch.setattr(partners, "teduh_city", unsupported)
+    assert client.get("/api/wellbeing", headers=h).json()["teduh_city"]["status"] == "unsupported_city"
+
+    def down(city, days=7):
+        raise partners.PartnerUnavailable("mati")
+
+    monkeypatch.setattr(partners, "teduh_city", down)
+    r = client.get("/api/wellbeing", headers=h)
+    assert r.status_code == 200 and r.json()["teduh_city"]["status"] == "unavailable"
+
+
+def test_teduh_city_id_and_request(monkeypatch):
+    assert partners.teduh_city_id(" Kota Bandung ") == "bandung"
+    assert partners.teduh_city_id("Jatinangor") == "jatinangor"
+    monkeypatch.setenv("TEDUH_API_KEY", "kunci")
+    seen = {}
+
+    def fake_get(service, url, key):
+        seen.update(service=service, url=url, key=key)
+        return {"city": "bandung", "name": "Bandung", "periodDays": 7, "available": True,
+                "users": 8, "averageMood": 3.6, "averageWho5": 58.2}
+
+    monkeypatch.setattr(partners, "_get", fake_get)
+    assert partners.teduh_city("Bandung")["average_mood"] == 3.6
+    assert seen["url"].endswith("/partner/wellbeing-index?city=bandung&days=7") and seen["key"] == "kunci"
+    with pytest.raises(partners.CityNotSupported):
+        partners.teduh_city("Kecamatan Coblong")
