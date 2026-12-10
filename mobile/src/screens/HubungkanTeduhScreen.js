@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
+import { KeyboardAvoidingView, ScrollView, Text, View } from 'react-native';
 import { Button, Card, Header, Icon, Screen, TextField } from '../components/ui';
 import Kapsi from '../components/Kapsi';
 import { api } from '../api/ApiService';
@@ -37,7 +37,7 @@ export default function HubungkanTeduhScreen({ navigation }) {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
         <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
           <Header title="Hubungkan Teduh" subtitle="Tampilkan mood-mu di Healthify." onBack={() => navigation.goBack()}
             right={<Kapsi size={72} pose="heart" />} />

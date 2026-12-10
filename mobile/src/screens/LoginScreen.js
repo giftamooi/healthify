@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
+import { KeyboardAvoidingView, ScrollView, Text, View } from 'react-native';
 import { Button, TextField } from '../components/ui';
 import Kapsi, { Hills } from '../components/Kapsi';
 import { useAuth } from '../context/AuthContext';
@@ -9,7 +9,7 @@ import { hasErrors, validateLogin } from '../utils/validation';
 // Bagian atas layar masuk/daftar: bukit + Kapsi, lembar putih di bawahnya
 export function AuthLayout({ sceneHeight, pose, kapsiSize, children }) {
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.white }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.white }} behavior="padding">
       <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled" bounces={false}>
         <View style={{ height: sceneHeight, alignItems: 'center', justifyContent: 'flex-end', overflow: 'hidden' }}>
           <Hills height={sceneHeight} />

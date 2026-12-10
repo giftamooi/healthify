@@ -1,6 +1,6 @@
 // Layar "Profil kesehatan": dipakai setelah daftar (setup) dan dari tab Profil (ubah).
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, Text, View } from 'react-native';
 import { Button, Card, Icon, KapsiTip, Screen, VulnerabilityTiles } from '../components/ui';
 import LocationPicker from '../components/LocationPicker';
 import { api } from '../api/ApiService';
@@ -54,7 +54,8 @@ export default function ProfileSetupScreen({ navigation, route }) {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <ScrollView contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 20, paddingTop: 8, paddingBottom: 24, gap: 14 }}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 20, paddingTop: 8, paddingBottom: 24, gap: 14 }}>
         {editing ? (
           <Pressable onPress={() => navigation.goBack()} accessibilityRole="button" accessibilityLabel="Kembali"
             style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: colors.white, borderWidth: 1.5, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' }}>
@@ -83,6 +84,7 @@ export default function ProfileSetupScreen({ navigation, route }) {
         {msg ? <Text style={text.error}>{msg}</Text> : null}
         <Button title={editing ? 'Simpan perubahan' : 'Simpan dan lanjut'} onPress={save} loading={saving} />
       </ScrollView>
+      </KeyboardAvoidingView>
     </Screen>
   );
 }

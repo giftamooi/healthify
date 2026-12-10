@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, Text, View } from 'react-native';
 import { Button, Chip, Header, Icon, Screen, TextField } from '../components/ui';
 import Kapsi from '../components/Kapsi';
 import MedicinePicker from '../components/MedicinePicker';
@@ -63,7 +63,7 @@ export default function AddMedicineScreen({ navigation, route }) {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
         <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
           <Header title={editing ? 'Edit obat' : 'Tambah obat'}
             subtitle={editing ? 'Ubah stok setelah beli lagi, atau sesuaikan jadwal.' : 'Kapsi bantu hitung sisa stok.'}

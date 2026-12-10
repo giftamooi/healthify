@@ -154,7 +154,7 @@ def daily_quests(*, done_today: set[str], has_location: bool, has_medicines: boo
     else:
         quests.append(("medicine_added", "Catat obat rutinmu", "Tambah obat ke lemari"))
     if stock_left is not None and stock_left < LOW_STOCK_DAYS:
-        quests.append(("pharmacy_check", "Tambah stok obat", "Cari apotek terdekat"))
+        quests.append(("pharmacy_check", "Cek apotek terdekat", "Stok obat menipis, cari apotek di sekitarmu"))
     quests.append(("wellbeing_check", "Cek kondisimu", "Mood & tidur"))
     return [
         {"id": k, "title": t, "subtitle": s, "points": POINTS[k], "done": k in done_today}

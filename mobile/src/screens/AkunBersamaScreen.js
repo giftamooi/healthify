@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, Switch, Text, View } from 'react-native';
+import { KeyboardAvoidingView, ScrollView, Switch, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Button, Card, Header, Icon, IconTile, Screen, StateCard, TextField, Toast } from '../components/ui';
 import Kapsi from '../components/Kapsi';
@@ -47,7 +47,7 @@ export default function AkunBersamaScreen({ navigation }) {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
         <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
           <Header title="Akun bersama" subtitle="Satu login untuk Teduh, Healthify, TidurKu." onBack={() => navigation.goBack()}
             right={<Kapsi size={72} pose="heart" />} />
