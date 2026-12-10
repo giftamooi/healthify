@@ -30,3 +30,8 @@ services:
 
 volumes:
   healthify-data:
+
+networks:
+  default:
+    driver_opts:
+      com.docker.network.driver.mtu: "1280"
