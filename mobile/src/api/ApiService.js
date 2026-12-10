@@ -60,6 +60,12 @@ export const api = {
   getIntegrations: (token) => request('/integrations', { token }),
   linkTeduh: (token, code) => request('/integrations/teduh', { method: 'PUT', body: { code }, token, timeoutMs: 20000 }),
   unlinkTeduh: (token) => request('/integrations/teduh', { method: 'DELETE', token }),
+  // akun TidurKu pribadi (data tidur pengguna sendiri)
+  linkTidurkuLogin: (token, email, password) =>
+    request('/integrations/tidurku/login', { method: 'POST', body: { email, password }, token, timeoutMs: 25000 }),
+  linkTidurkuShared: (token, password) =>
+    request('/integrations/tidurku/akun-bersama', { method: 'POST', body: password ? { password } : {}, token, timeoutMs: 25000 }),
+  unlinkTidurku: (token) => request('/integrations/tidurku', { method: 'DELETE', token }),
   // akun bersama (login bersama Teduh, Healthify, TidurKu)
   getFederation: (token) => request('/auth/federation', { token }),
   addConsent: (token, app) => request(`/auth/federation/consents/${app}`, { method: 'PUT', token }),

@@ -20,6 +20,7 @@ import AddMedicineScreen from './src/screens/AddMedicineScreen';
 import ApotekScreen from './src/screens/ApotekScreen';
 import KondisiScreen from './src/screens/KondisiScreen';
 import HubungkanTeduhScreen from './src/screens/HubungkanTeduhScreen';
+import HubungkanTidurkuScreen from './src/screens/HubungkanTidurkuScreen';
 import ProfileScreen from './src/screens/ProfileScreen';
 import AkunBersamaScreen from './src/screens/AkunBersamaScreen';
 
@@ -91,6 +92,7 @@ function RootNavigator() {
           <Stack.Screen name="AddMedicine" component={AddMedicineScreen} />
           <Stack.Screen name="EditProfile" component={ProfileSetupScreen} />
           <Stack.Screen name="HubungkanTeduh" component={HubungkanTeduhScreen} />
+          <Stack.Screen name="HubungkanTidurku" component={HubungkanTidurkuScreen} />
           <Stack.Screen name="AkunBersama" component={AkunBersamaScreen} />
         </>
       )}

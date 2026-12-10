@@ -321,3 +321,129 @@ def test_other_user_cannot_patch(client):
     client.post("/api/auth/register", json=creds)
     h2 = {"Authorization": "Bearer " + client.post("/api/auth/login", json=creds).json()["access_token"]}
     assert client.patch(f"/api/medicines/{med['id']}", headers=h2, json={"stock_units": 99}).status_code == 404
+
+
+# ---------- TidurKu pribadi (akun TidurKu pengguna) ----------
+def _tidurku_fakes(monkeypatch, calls):
+    from app import domain, main
+
+    def login(email, password):
+        calls.append(("login", email))
+        if password != "benar":
+            raise partners.TidurkuLoginFailed()
+        return {"token": "tok-1", "expires_in": 3600, "email": email}
+
+    def sleep(token, days=14, today=None):
+        calls.append(("sleep", token))
+        if token == "kedaluwarsa":
+            raise partners.TidurkuTokenExpired()
+        return [{"day": today, "minutes": 450}, {"day": "2000-01-01", "minutes": 300}]
+
+    monkeypatch.setattr(partners, "tidurku_login", login)
+    monkeypatch.setattr(partners, "tidurku_sleep", sleep)
+    return main
+
+
+def test_tidurku_personal_login_and_wellbeing(client, monkeypatch):
+    calls = []
+    _tidurku_fakes(monkeypatch, calls)
+    h = with_profile(client)
+    assert client.get("/api/wellbeing", headers=h).json()["tidurku_personal"]["status"] == "not_connected"
+    bad = client.post("/api/integrations/tidurku/login", headers=h, json={"email": "a@b.c", "password": "salah"})
+    assert bad.status_code == 400
+    ok = client.post("/api/integrations/tidurku/login", headers=h, json={"email": " A@B.c ", "password": "benar"})
+    assert ok.status_code == 200 and ok.json() == {"connected": True, "email": "a@b.c", "via": "password"}
+    st = client.get("/api/integrations", headers=h).json()
+    assert st["tidurku_connected"] is True and st["tidurku_via"] == "password"
+    p = client.get("/api/wellbeing", headers=h).json()["tidurku_personal"]
+    assert p["status"] == "connected" and p["nights_7d"] == 1 and p["average_minutes_7d"] == 450
+    assert p["enough_nights_7d"] == 1 and p["last_night_minutes"] == 450
+    client.get("/api/wellbeing", headers=h)  # dalam 5 menit: pakai data tersimpan
+    assert [c for c in calls if c[0] == "sleep"] == [("sleep", "tok-1")]
+    assert client.delete("/api/integrations/tidurku", headers=h).status_code == 204
+    assert client.get("/api/wellbeing", headers=h).json()["tidurku_personal"]["status"] == "not_connected"
+
+
+def test_tidurku_personal_expired_and_down(client, monkeypatch):
+    import os
+    import sqlite3
+
+    calls = []
+    _tidurku_fakes(monkeypatch, calls)
+    h = with_profile(client)
+    client.post("/api/integrations/tidurku/login", headers=h, json={"email": "a@b.c", "password": "benar"})
+    db = sqlite3.connect(os.environ["DB_PATH"])
+    db.execute("UPDATE tidurku_links SET access_token = 'kedaluwarsa'")
+    db.commit()
+    assert client.get("/api/wellbeing", headers=h).json()["tidurku_personal"]["status"] == "expired"
+
+    def down(*a, **k):
+        raise partners.PartnerUnavailable("mati")
+
+    monkeypatch.setattr(partners, "tidurku_sleep", down)
+    db.execute("UPDATE tidurku_links SET access_token = 'tok-2', expires_at = 9e12")
+    db.commit()
+    db.close()
+    r = client.get("/api/wellbeing", headers=h)
+    assert r.status_code == 200 and r.json()["tidurku_personal"]["status"] == "unavailable"
+
+
+def test_tidurku_personal_shared_account(client, monkeypatch):
+    import os
+    import sqlite3
+
+    from app import federation
+
+    calls = []
+    _tidurku_fakes(monkeypatch, calls)
+    monkeypatch.setattr(federation, "issue_token", lambda uid, email, verified, aud: f"jaminan-{aud}")
+
+    def federated(assertion, password=None, email=None):
+        calls.append(("federated", assertion, password))
+        if password is None and not any(c[0] == "federated" and c[2] for c in calls):
+            raise partners.TidurkuNeedsPassword()
+        return {"token": "tok-fed", "expires_in": 3600, "email": email}
+
+    monkeypatch.setattr(partners, "tidurku_federated", federated)
+    h = with_profile(client)
+    r = client.post("/api/integrations/tidurku/akun-bersama", headers=h)
+    assert r.status_code == 409
+    r = client.post("/api/integrations/tidurku/akun-bersama", headers=h, json={"password": "pw-tidurku"})
+    assert r.status_code == 200 and r.json()["via"] == "akun_bersama"
+    assert calls[-1] == ("federated", "jaminan-tidurku", "pw-tidurku")
+    db = sqlite3.connect(os.environ["DB_PATH"])
+    assert db.execute("SELECT COUNT(*) FROM federation_consents WHERE audience = 'tidurku'").fetchone()[0] == 1
+    # token habis: Healthify masuk ulang sendiri lewat akun bersama
+    db.execute("UPDATE tidurku_links SET expires_at = 0")
+    db.commit()
+    db.close()
+    p = client.get("/api/wellbeing", headers=h).json()["tidurku_personal"]
+    assert p["status"] == "connected" and calls[-1] == ("sleep", "tok-fed")
+
+
+def test_tidurku_sleep_client_groups_by_wib_day(monkeypatch, caplog):
+    import httpx
+
+    class Resp:
+        status_code = 200
+
+        def json(self):
+            return {"items": [
+                {"endAt": "2026-12-09T23:30:00Z", "durationMinutes": 400},  # 06.30 WIB tanggal 10
+                {"endAt": "2026-12-10T08:00:00+07:00", "durationMinutes": 30},
+                {"endAt": "2026-12-08T22:00:00Z", "durationMinutes": 420},
+                {"endAt": "rusak", "durationMinutes": 100},
+            ]}
+
+    sent = {}
+
+    def fake_request(method, url, json=None, headers=None, timeout=None):
+        sent.update(method=method, url=url, auth=headers.get("Authorization"))
+        return Resp()
+
+    monkeypatch.setattr(httpx, "request", fake_request)
+    with caplog.at_level("INFO"):
+        nights = partners.tidurku_sleep("token-rahasia", today="2026-12-10")
+    assert nights == [{"day": "2026-12-09", "minutes": 420}, {"day": "2026-12-10", "minutes": 430}]
+    assert sent["url"].endswith("/sleep-sessions?from=2026-11-26&limit=100") and sent["auth"] == "Bearer token-rahasia"
+    assert "token-rahasia" not in caplog.text and "partner=tidurku status=200" in caplog.text

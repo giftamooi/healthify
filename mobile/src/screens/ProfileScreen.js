@@ -58,6 +58,16 @@ export default function ProfileScreen({ navigation }) {
     }
   };
 
+  const unlinkSleep = async () => {
+    try {
+      await api.unlinkTidurku(token);
+      setToast({ message: 'Akun TidurKu diputuskan' });
+      load();
+    } catch (e) {
+      setToast({ message: `Gagal: ${e.message}` });
+    }
+  };
+
   const initial = (email || '?')[0].toUpperCase();
   const vulnLabels = VULNS.filter((v) => profile?.vulnerabilities?.includes(v.value)).map((v) => v.label);
 
@@ -155,8 +165,16 @@ export default function ProfileScreen({ navigation }) {
               <IconTile name="moon" size={38} bg={colors.purpleTint} fg={colors.purple} />
               <View style={{ flex: 1 }}>
                 <Text style={{ fontFamily: font.black, fontSize: 15, color: colors.ink }}>TidurKu</Text>
-                <Text style={text.help}>{links?.city ? `Data kota ${links.city}, tanpa akun` : 'Isi kota di profil untuk data tidur'}</Text>
+                <Text style={text.help}>
+                  {links?.tidurku_connected ? `Akun ${links.tidurku_email || 'TidurKu'} · tidur pribadi` : 'Akun belum tersambung'}
+                  {links?.city ? ` · data kota ${links.city}` : ' · isi kota untuk data kota'}
+                </Text>
               </View>
+              {links?.tidurku_connected ? (
+                <Text onPress={unlinkSleep} accessibilityRole="button" style={{ fontFamily: font.black, fontSize: 14, color: colors.red, padding: 6 }}>Putuskan</Text>
+              ) : (
+                <Text onPress={() => navigation.navigate('HubungkanTidurku')} accessibilityRole="button" style={{ fontFamily: font.black, fontSize: 14, color: colors.primary, padding: 6 }}>Hubungkan</Text>
+              )}
             </View>
           </Card>
 

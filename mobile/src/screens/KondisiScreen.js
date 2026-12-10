@@ -108,6 +108,59 @@ function SleepCard({ tidurku }) {
   );
 }
 
+const hm = (m) => (m == null ? '-' : `${Math.floor(m / 60)} j ${String(Math.round(m % 60)).padStart(2, '0')} m`);
+
+// Tidur pribadi dari akun TidurKu pengguna (bila disambungkan)
+function PersonalSleepCard({ p, onLink }) {
+  const has = p.nights_7d > 0;
+  const notes = {
+    expired: 'Login TidurKu sudah habis. Sambungkan lagi untuk data terbaru.',
+    unavailable: 'TidurKu sedang tidak merespons. Menampilkan data terakhir.',
+  };
+  if (p.status === 'not_connected') {
+    return (
+      <Card style={{ padding: 16, gap: 10 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <IconTile name="moon" size={40} bg={colors.purpleTint} fg={colors.purple} />
+          <View style={{ flex: 1 }}>
+            <Text style={text.h2}>Tidurmu sendiri</Text>
+            <Text style={text.help}>Sambungkan akun TidurKu untuk melihat lama tidurmu</Text>
+          </View>
+        </View>
+        <Text onPress={onLink} accessibilityRole="button" style={{ fontFamily: font.black, fontSize: 15, color: colors.primary }}>Hubungkan TidurKu</Text>
+      </Card>
+    );
+  }
+  return (
+    <Card style={{ padding: 16, gap: 10 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <IconTile name="moon" size={40} bg={colors.purpleTint} fg={colors.purple} />
+        <View style={{ flex: 1 }}>
+          <Text style={text.h2}>Tidurmu 7 hari terakhir</Text>
+          <Text style={text.help}>{p.email || 'Akun TidurKu'}</Text>
+        </View>
+        <SourceTag label="TidurKu" bg={colors.purpleTint} fg={colors.purple} />
+      </View>
+      {notes[p.status] ? <Notice message={notes[p.status]} /> : null}
+      {p.status === 'expired' ? (
+        <Text onPress={onLink} accessibilityRole="button" style={{ fontFamily: font.black, fontSize: 15, color: colors.primary }}>Sambungkan lagi</Text>
+      ) : null}
+      {has ? (
+        <>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
+            <Text style={{ fontFamily: font.black, fontSize: 34, lineHeight: 40, color: colors.ink }}>{hm(p.average_minutes_7d)}</Text>
+            <Text style={[text.help, { marginBottom: 6 }]}>rata-rata per hari</Text>
+          </View>
+          <ProgressBar pct={(p.enough_nights_7d / 7) * 100} color={colors.purpleBar} track={colors.purpleTint} />
+          <Text style={text.help}>{p.enough_nights_7d} dari {p.nights_7d} hari tercatat tidur 7 jam atau lebih · terakhir {hm(p.last_night_minutes)}</Text>
+        </>
+      ) : p.status === 'connected' ? (
+        <Notice message="Belum ada catatan tidur 7 hari terakhir di TidurKu." />
+      ) : null}
+    </Card>
+  );
+}
+
 export default function KondisiScreen({ navigation }) {
   const { token } = useAuth();
   const [data, setData] = useState(null);
@@ -175,6 +228,7 @@ export default function KondisiScreen({ navigation }) {
         <KapsiTip pose="heart" size={76} text={data.message} />
         {teduhPart}
         <SleepCard tidurku={data.tidurku} />
+        {data.tidurku_personal ? <PersonalSleepCard p={data.tidurku_personal} onLink={() => navigation.navigate('HubungkanTidurku')} /> : null}
         <MedicineNotesCard notes={data.medicine_notes} disclaimer={data.medicine_disclaimer} />
         {data.show_support ? (
           <Pressable onPress={() => Linking.openURL(data.support_url)} accessibilityRole="link">

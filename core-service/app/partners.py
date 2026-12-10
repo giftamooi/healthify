@@ -146,3 +146,114 @@ def tidurku_city(city: str) -> dict:
         "sample_size": _first(data, "sampleSize", "users", "user_count", "sample_size", "sessions"),
         "period_days": _first(data, "period_days", "periodDays", "days"),
     }
+
+
+# ---------- TidurKu pribadi: data tidur pengguna lewat login TidurKu miliknya ----------
+# Polanya sama dengan aplikasi Teduh: pengguna masuk ke akun TidurKu-nya sendiri (password atau
+# akun bersama), Healthify menyimpan token login TidurKu yang berumur pendek, lalu membaca
+# /sleep-sessions miliknya. Password dan token tidak pernah ditulis ke log.
+class TidurkuLoginFailed(Exception):
+    """Email/password TidurKu salah, atau token akun bersama ditolak."""
+
+
+class TidurkuNeedsPassword(Exception):
+    """TidurKu minta password akun TidurKu sekali (LINK_REQUIRES_PASSWORD)."""
+
+
+class TidurkuTokenExpired(Exception):
+    """Token login TidurKu sudah tidak berlaku (401)."""
+
+
+def _tidurku_base() -> str:
+    return os.getenv("TIDURKU_BASE_URL", "https://nomtan.stei.fun/api").rstrip("/")
+
+
+def _tidurku_call(method: str, path: str, *, body: dict | None = None, token: str | None = None):
+    """Panggil TidurKu tanpa API key. Hanya path (tanpa query) yang dicatat."""
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    log_path = path.split("?")[0]
+    start = time.monotonic()
+    try:
+        resp = httpx.request(method, _tidurku_base() + path, json=body, headers=headers, timeout=TIMEOUT_SECONDS)
+    except httpx.HTTPError as exc:
+        log.warning("partner=tidurku status=error ms=%d path=%s error=%s",
+                    (time.monotonic() - start) * 1000, log_path, type(exc).__name__)
+        raise PartnerUnavailable("tidurku tidak bisa dihubungi") from exc
+    log.info("partner=tidurku status=%d ms=%d path=%s", resp.status_code, (time.monotonic() - start) * 1000, log_path)
+    return resp
+
+
+def _tidurku_session(resp, fallback_email: str | None) -> dict:
+    try:
+        data = resp.json()
+    except ValueError as exc:
+        raise PartnerUnavailable("jawaban tidurku tidak terbaca") from exc
+    token = data.get("accessToken") or data.get("access_token")
+    if not isinstance(token, str) or not token:
+        raise PartnerUnavailable("tidurku tidak memberi token")
+    seconds = data.get("expiresIn") or data.get("expires_in")
+    seconds = seconds if isinstance(seconds, (int, float)) and seconds > 0 else 24 * 3600
+    user = data.get("user") if isinstance(data.get("user"), dict) else {}
+    return {"token": token, "expires_in": float(seconds), "email": user.get("email") or fallback_email}
+
+
+def tidurku_login(email: str, password: str) -> dict:
+    """POST /auth/login TidurKu -> {token, expires_in, email}."""
+    resp = _tidurku_call("POST", "/auth/login", body={"email": email, "password": password})
+    if resp.status_code in (400, 401, 404):
+        raise TidurkuLoginFailed()
+    if resp.status_code != 200 and resp.status_code != 201:
+        raise PartnerUnavailable(f"tidurku membalas {resp.status_code}")
+    return _tidurku_session(resp, email)
+
+
+def tidurku_federated(assertion: str, password: str | None = None, email: str | None = None) -> dict:
+    """POST /auth/federated TidurKu dengan token jaminan Healthify -> {token, expires_in, email}."""
+    body = {"token": assertion}
+    if password:
+        body["password"] = password
+    resp = _tidurku_call("POST", "/auth/federated", body=body)
+    if resp.status_code == 409 and _error_code(resp) == "LINK_REQUIRES_PASSWORD":
+        raise TidurkuNeedsPassword()
+    if resp.status_code in (400, 401, 403):
+        raise TidurkuLoginFailed()
+    if resp.status_code not in (200, 201):
+        raise PartnerUnavailable(f"tidurku membalas {resp.status_code}")
+    return _tidurku_session(resp, email)
+
+
+def _wib_day(value: str) -> str | None:
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (ValueError, AttributeError):
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone(timedelta(hours=7))).date().isoformat()
+
+
+def tidurku_sleep(token: str, days: int = 14, today: str | None = None) -> list[dict]:
+    """Catatan tidur pengguna -> [{day, minutes}] per hari bangun (WIB), urut naik."""
+    end = datetime.fromisoformat(today).date() if today else datetime.now(timezone(timedelta(hours=7))).date()
+    start = (end - timedelta(days=days)).isoformat()
+    resp = _tidurku_call("GET", f"/sleep-sessions?from={start}&limit=100", token=token)
+    if resp.status_code == 401:
+        raise TidurkuTokenExpired()
+    if resp.status_code != 200:
+        raise PartnerUnavailable(f"tidurku membalas {resp.status_code}")
+    try:
+        data = resp.json()
+    except ValueError as exc:
+        raise PartnerUnavailable("jawaban tidurku tidak terbaca") from exc
+    items = data.get("items") if isinstance(data, dict) else data
+    total: dict[str, float] = {}
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        day = _wib_day(it.get("endAt") or it.get("end_at") or "")
+        minutes = it.get("durationMinutes", it.get("duration_minutes"))
+        if day and isinstance(minutes, (int, float)) and minutes > 0:
+            total[day] = total.get(day, 0) + minutes
+    return [{"day": d, "minutes": round(m)} for d, m in sorted(total.items())]

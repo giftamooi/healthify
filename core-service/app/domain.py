@@ -254,3 +254,27 @@ def intake_check(*, taken_today: int, intakes_per_day: int, hours_since_last: fl
     if hours_since_last is not None and hours_since_last < min_gap_hours(intakes_per_day):
         return "too_soon"
     return "ok"
+
+
+# ---------- tidur pribadi dari TidurKu ----------
+ENOUGH_SLEEP_MINUTES = 7 * 60  # batas bawah tidur cukup untuk orang dewasa
+
+
+def sleep_summary(nights: list[dict], today: str) -> dict:
+    """Ringkasan 7 hari terakhir (sampai hari ini) dari [{day, minutes}]. Pengamatan, bukan diagnosis."""
+    from datetime import date, timedelta
+
+    end = date.fromisoformat(today)
+    start = (end - timedelta(days=6)).isoformat()
+    week = [n for n in nights if start <= n["day"] <= today]
+    if not week:
+        return {"nights_7d": 0, "average_minutes_7d": None, "enough_nights_7d": 0,
+                "last_night_minutes": None, "last_night_day": None}
+    last = max(week, key=lambda n: n["day"])
+    return {
+        "nights_7d": len(week),
+        "average_minutes_7d": round(sum(n["minutes"] for n in week) / len(week)),
+        "enough_nights_7d": sum(n["minutes"] >= ENOUGH_SLEEP_MINUTES for n in week),
+        "last_night_minutes": last["minutes"],
+        "last_night_day": last["day"],
+    }

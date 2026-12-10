@@ -85,6 +85,9 @@ Kalau mau coba endpoint yang butuh login, pakai akun uji ini:
 | DELETE | `/api/medicines/{id}/intakes/last` | JWT | batalkan catatan terakhir (maks 10 menit) |
 | GET    | `/api/medicine-catalog?q=`   | JWT     | cari nama obat + kategori + efek samping    |
 | GET    | `/api/wellbeing`             | JWT     | mood (Teduh), tidur (TidurKu), efek obat    |
+| POST   | `/api/integrations/tidurku/login` | JWT | sambungkan akun TidurKu (email + password) |
+| POST   | `/api/integrations/tidurku/akun-bersama` | JWT | sambungkan akun TidurKu lewat Akun bersama |
+| DELETE | `/api/integrations/tidurku`  | JWT     | putuskan akun TidurKu                       |
 | GET    | `/api/readiness`             | JWT     | skor risiko + saran stok (fitur utama)      |
 | GET    | `/api/public/risk?lat=&lon=` | API key | skor risiko per lokasi, untuk kelompok lain |
 | GET    | `/api/.well-known/jwks.json` | -       | kunci publik Healthify untuk akun bersama   |
@@ -231,6 +234,15 @@ Healthify bekerja sama dengan dua kelompok dari Set L. Ketiga kelompok saling me
 - Contoh balasan: `{"city":"Bandung","date":"2026-12-09","averageScore":78.2,"sampleSize":12}`. Data ini anonim, tanpa akun pengguna.
 - Kalau sampel kota itu belum cukup, TidurKu membalas `404 NOT_ENOUGH_DATA` dan Healthify menampilkan bahwa data tidur belum tersedia.
 - Data yang dipakai: `averageScore` dan `sampleSize`. Ditampilkan di tab Kondisi dan dicocokkan dengan efek obat (`kantuk`, `susah_tidur`, `pola_tidur`).
+
+Selain data kota, pengguna bisa menyambungkan akun TidurKu miliknya sendiri untuk melihat lama tidurnya. Polanya sama dengan yang dipakai aplikasi Teduh ke TidurKu.
+
+- Sambungkan dengan email dan password TidurKu (`POST /auth/login` TidurKu), atau lewat Akun bersama (`POST /auth/federated` TidurKu dengan token jaminan Healthify).
+- Password hanya diteruskan ke TidurKu dan tidak disimpan. Yang disimpan hanya token login TidurKu yang berumur pendek. Token dan password tidak masuk log.
+- Data diambil dari `GET /sleep-sessions?from={tanggal}&limit=100` dengan token itu. Yang dipakai hanya `endAt` dan `durationMinutes` 14 hari terakhir, dijumlah per hari bangun (WIB).
+- Tab Kondisi menampilkan rata-rata lama tidur 7 hari, jumlah hari dengan tidur 7 jam atau lebih, dan tidur terakhir. Data disimpan 5 menit supaya TidurKu tidak dipanggil terus.
+- Kalau token habis, kartu meminta pengguna menyambungkan lagi. Kalau disambungkan lewat Akun bersama, Healthify masuk ulang sendiri. Kalau TidurKu mati, data terakhir tetap tampil.
+- Sambungan bisa diputus di Profil (`DELETE /api/integrations/tidurku`). Token dan data tidur yang tersimpan ikut dihapus.
 
 ### Kelompok lain memakai API Healthify
 

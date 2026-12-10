@@ -1,6 +1,7 @@
 """Healthify core service: semua endpoint ada di bawah prefix /api."""
 import json
 import sqlite3
+import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -9,7 +10,7 @@ from typing import Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import catalog, domain, federation_routes, partners, pharmacy, weather
+from . import catalog, domain, federation, federation_routes, partners, pharmacy, weather
 from .db import get_db, init_db
 from .docs import docs_page
 from .security import (
@@ -87,6 +88,7 @@ def errors(*codes: int) -> dict:
         404: "Data tidak ditemukan",
         409: "Data sudah ada / ditolak aturan",
         428: "Perlu konfirmasi: kirim lagi dengan ?confirm=true",
+        429: "Terlalu sering mencoba, tunggu sebentar",
         422: "Isian tidak sesuai aturan (lihat detail)",
         503: "Sumber data luar (cuaca/peta) sedang tidak tersedia",
     }
@@ -284,9 +286,29 @@ class TeduhLinkOut(BaseModel):
     verified: bool = Field(description="true bila Teduh sudah mengonfirmasi izin; false bila Teduh belum bisa dicek")
 
 
+class TidurkuLoginIn(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"email": "kamu@contoh.com", "password": "rahasia123"}]})
+    email: str = Field(min_length=3, max_length=254, description="Email akun TidurKu")
+    password: str = Field(min_length=1, max_length=128, description="Password akun TidurKu (hanya diteruskan ke TidurKu, tidak disimpan)")
+
+
+class TidurkuSharedIn(BaseModel):
+    password: str | None = Field(None, max_length=128,
+        description="Isi hanya bila TidurKu meminta password akun TidurKu (status 409 LINK_REQUIRES_PASSWORD)")
+
+
+class TidurkuLinkOut(BaseModel):
+    connected: bool
+    email: str | None = None
+    via: str = Field(description="password | akun_bersama")
+
+
 class IntegrationsOut(BaseModel):
     teduh_connected: bool
     teduh_linked_at: str | None
+    tidurku_connected: bool = Field(False, description="true bila akun TidurKu pribadi tersambung (data tidur pribadi)")
+    tidurku_email: str | None = None
+    tidurku_via: str | None = Field(None, description="password | akun_bersama")
     city: str | None = Field(description="Kota yang dipakai untuk data TidurKu")
 
 
@@ -305,9 +327,22 @@ class TidurkuPart(BaseModel):
     sample_size: int | None = None
 
 
+class TidurkuPersonalPart(BaseModel):
+    status: str = Field(description="not_connected | connected | expired | unavailable")
+    email: str | None = None
+    nights_7d: int = Field(0, description="Jumlah hari dengan catatan tidur dalam 7 hari terakhir")
+    average_minutes_7d: int | None = Field(None, description="Rata-rata lama tidur per hari (menit)")
+    enough_nights_7d: int = Field(0, description="Hari dengan tidur 7 jam atau lebih")
+    last_night_minutes: int | None = None
+    last_night_day: str | None = None
+    fetched_at: str | None = Field(None, description="Kapan data terakhir diambil dari TidurKu")
+
+
 class WellbeingOut(BaseModel):
     teduh: TeduhPart
     tidurku: TidurkuPart
+    tidurku_personal: TidurkuPersonalPart = Field(default_factory=lambda: TidurkuPersonalPart(status="not_connected"),
+        description="Data tidur pribadi dari akun TidurKu pengguna (bila disambungkan)")
     message: str = Field(description="Pesan singkat dari Kapsi, bukan diagnosis")
     show_support: bool = Field(description="true bila mood/WHO-5 rendah: tampilkan tautan bantuan")
     support_url: str
@@ -785,6 +820,7 @@ def integrations(user=Depends(current_user), db=Depends(get_db)):
     return {
         "teduh_connected": bool(row and row["teduh_code"]),
         "teduh_linked_at": row["teduh_linked_at"] if row and row["teduh_code"] else None,
+        **_tidurku_link_status(db, user["id"]),
         "city": user["city"],
     }
 
@@ -823,6 +859,146 @@ def unlink_teduh(user=Depends(current_user), db=Depends(get_db)):
     if code:
         partners.forget("teduh", code)
     return Response(status_code=204)
+
+
+# ---------- TidurKu pribadi ----------
+TIDURKU_FRESH_SECONDS = 300  # data tidur dipakai ulang 5 menit sebelum diambil lagi
+
+
+def _tidurku_row(db, user_id: int):
+    return db.execute("SELECT * FROM tidurku_links WHERE user_id = ?", (user_id,)).fetchone()
+
+
+def _tidurku_link_status(db, user_id: int) -> dict:
+    row = _tidurku_row(db, user_id)
+    return {"tidurku_connected": row is not None, "tidurku_email": row["email"] if row else None,
+            "tidurku_via": row["via"] if row else None}
+
+
+def _save_tidurku(db, user_id: int, session: dict, via: str) -> None:
+    now = datetime.now(WIB).isoformat(timespec="seconds")
+    db.execute(
+        "INSERT INTO tidurku_links (user_id, email, access_token, expires_at, via, linked_at) VALUES (?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(user_id) DO UPDATE SET email = excluded.email, access_token = excluded.access_token, "
+        "expires_at = excluded.expires_at, via = excluded.via, linked_at = excluded.linked_at, nights = NULL, fetched_at = NULL",
+        (user_id, session["email"], session["token"], time.time() + session["expires_in"] - 60, via, now),
+    )
+    db.commit()
+
+
+def _tidurku_federated_session(db, user, password: str | None = None) -> dict:
+    """Masuk ke TidurKu dengan token jaminan Healthify (akun bersama)."""
+    token = federation.issue_token(user["id"], user["email"], user["email_verified_at"] is not None, "tidurku")
+    return partners.tidurku_federated(token, password, user["email"])
+
+
+def _rate_or_429(key: str) -> None:
+    try:
+        federation.check_rate(key)
+    except federation.FederationError:
+        raise HTTPException(429, "Terlalu sering mencoba, tunggu sebentar")
+
+
+@router.post("/integrations/tidurku/login", tags=["kondisi"], summary="Sambungkan akun TidurKu (email dan password)",
+             description=(
+                 "Healthify masuk ke akun TidurKu milik pengguna untuk membaca catatan tidurnya sendiri "
+                 "(`GET /sleep-sessions` TidurKu). Password hanya diteruskan ke TidurKu dan tidak disimpan. "
+                 "Yang disimpan hanya token login TidurKu yang berumur pendek. Batas: 10 percobaan per menit."
+             ),
+             response_model=TidurkuLinkOut, responses=errors(400, 401, 429, 503))
+def link_tidurku_login(body: TidurkuLoginIn, user=Depends(current_user), db=Depends(get_db)):
+    _rate_or_429(f"tidurku-login:{user['id']}")
+    try:
+        session = partners.tidurku_login(body.email.strip().lower(), body.password)
+    except partners.TidurkuLoginFailed:
+        raise HTTPException(400, "Email atau password TidurKu salah")
+    except partners.PartnerUnavailable:
+        raise HTTPException(503, "TidurKu sedang tidak bisa dihubungi, coba lagi nanti")
+    _save_tidurku(db, user["id"], session, "password")
+    return {"connected": True, "email": session["email"], "via": "password"}
+
+
+@router.post("/integrations/tidurku/akun-bersama", tags=["kondisi"], summary="Sambungkan akun TidurKu lewat Akun bersama",
+             description=(
+                 "Healthify menerbitkan token jaminan untuk TidurKu lalu memanggil `POST /auth/federated` TidurKu. "
+                 "Menekan tombol ini sekaligus memberi izin Akun bersama untuk TidurKu. Bila TidurKu menjawab "
+                 "`LINK_REQUIRES_PASSWORD`, endpoint ini membalas 409: kirim lagi dengan `password` akun TidurKu. "
+                 "Selama izin ini ada, Healthify masuk ulang ke TidurKu sendiri saat tokennya habis."
+             ),
+             response_model=TidurkuLinkOut, responses=errors(400, 401, 409, 429, 503))
+def link_tidurku_shared(body: TidurkuSharedIn | None = None, user=Depends(current_user), db=Depends(get_db)):
+    _rate_or_429(f"tidurku-login:{user['id']}")
+    db.execute("INSERT OR IGNORE INTO federation_consents (user_id, audience, created_at) VALUES (?, 'tidurku', ?)",
+               (user["id"], datetime.now(WIB).isoformat(timespec="seconds")))
+    db.commit()
+    password = body.password if body else None
+    try:
+        session = _tidurku_federated_session(db, user, password)
+    except federation.FederationError:
+        raise HTTPException(503, "Akun bersama Healthify belum diatur di server")
+    except partners.TidurkuNeedsPassword:
+        raise HTTPException(409, "TidurKu minta password akun TidurKu sekali untuk menyambungkan")
+    except partners.TidurkuLoginFailed:
+        raise HTTPException(400, "Password TidurKu salah" if password else "TidurKu menolak akun bersama ini")
+    except partners.PartnerUnavailable:
+        raise HTTPException(503, "TidurKu belum bisa dihubungi untuk akun bersama, coba lagi nanti")
+    _save_tidurku(db, user["id"], session, "akun_bersama")
+    return {"connected": True, "email": session["email"], "via": "akun_bersama"}
+
+
+@router.delete("/integrations/tidurku", status_code=204, tags=["kondisi"], summary="Putuskan akun TidurKu",
+               description="Menghapus token TidurKu dan data tidur yang tersimpan. Data per kota tetap tampil.",
+               responses=errors(401))
+def unlink_tidurku(user=Depends(current_user), db=Depends(get_db)):
+    db.execute("DELETE FROM tidurku_links WHERE user_id = ?", (user["id"],))
+    db.commit()
+    return Response(status_code=204)
+
+
+def _tidurku_personal(db, user) -> dict:
+    row = _tidurku_row(db, user["id"])
+    if row is None:
+        return {"status": "not_connected"}
+    nights = json.loads(row["nights"]) if row["nights"] else None
+    fetched_at = row["fetched_at"]
+
+    def result(status: str) -> dict:
+        base = {"status": status, "email": row["email"], "fetched_at": fetched_at}
+        return {**base, **domain.sleep_summary(nights, today())} if nights is not None else base
+
+    fresh = fetched_at and (datetime.now(WIB) - datetime.fromisoformat(fetched_at)).total_seconds() < TIDURKU_FRESH_SECONDS
+    if fresh:
+        return result("connected")
+    token, expires_at = row["access_token"], row["expires_at"]
+    # token habis: lewat akun bersama Healthify bisa masuk ulang sendiri
+    if (not token or time.time() >= expires_at) and row["via"] == "akun_bersama":
+        consent = db.execute("SELECT 1 FROM federation_consents WHERE user_id = ? AND audience = 'tidurku'",
+                             (user["id"],)).fetchone()
+        if consent:
+            try:
+                session = _tidurku_federated_session(db, user)
+                token, expires_at = session["token"], time.time() + session["expires_in"] - 60
+                db.execute("UPDATE tidurku_links SET access_token = ?, expires_at = ? WHERE user_id = ?",
+                           (token, expires_at, user["id"]))
+                db.commit()
+            except (federation.FederationError, partners.TidurkuNeedsPassword, partners.TidurkuLoginFailed,
+                    partners.PartnerUnavailable):
+                pass
+    if not token or time.time() >= expires_at:
+        return result("expired")
+    try:
+        nights = partners.tidurku_sleep(token, today=today())
+    except partners.TidurkuTokenExpired:
+        db.execute("UPDATE tidurku_links SET expires_at = 0 WHERE user_id = ?", (user["id"],))
+        db.commit()
+        return result("expired")
+    except partners.PartnerUnavailable:
+        return result("unavailable")
+    fetched_at = datetime.now(WIB).isoformat(timespec="seconds")
+    db.execute("UPDATE tidurku_links SET nights = ?, fetched_at = ? WHERE user_id = ?",
+               (json.dumps(nights), fetched_at, user["id"]))
+    db.commit()
+    return result("connected")
 
 
 @router.get("/wellbeing", tags=["kondisi"], summary="Kondisi minggu ini (Teduh + TidurKu)",
@@ -870,6 +1046,7 @@ def wellbeing(user=Depends(current_user), db=Depends(get_db)):
     return {
         "teduh": teduh,
         "tidurku": tidurku,
+        "tidurku_personal": _tidurku_personal(db, user),
         "message": domain.wellbeing_message(mood, tidurku.get("average_score")),
         "show_support": domain.needs_support(mood, who5),
         "support_url": SUPPORT_URL,

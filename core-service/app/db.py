@@ -81,6 +81,18 @@ CREATE TABLE IF NOT EXISTS federation_jti (
     jti        TEXT PRIMARY KEY,
     expires_at REAL NOT NULL
 );
+-- Sambungan ke akun TidurKu pengguna (data tidur pribadi).
+-- Yang disimpan hanya token login TidurKu yang berumur pendek, bukan password.
+CREATE TABLE IF NOT EXISTS tidurku_links (
+    user_id      INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    email        TEXT,
+    access_token TEXT,
+    expires_at   REAL NOT NULL DEFAULT 0,
+    via          TEXT NOT NULL,
+    linked_at    TEXT NOT NULL,
+    nights       TEXT,
+    fetched_at   TEXT
+);
 -- Kode verifikasi email: hanya hash yang disimpan
 CREATE TABLE IF NOT EXISTS email_verifications (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
