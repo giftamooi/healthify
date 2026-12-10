@@ -572,3 +572,28 @@ def test_teduh_city_id_and_request(monkeypatch):
     assert seen["url"].endswith("/partner/wellbeing-index?city=bandung&days=7") and seen["key"] == "kunci"
     with pytest.raises(partners.CityNotSupported):
         partners.teduh_city("Kecamatan Coblong")
+
+
+def test_medicine_notes_use_personal_sleep_when_linked(client, monkeypatch):
+    h = with_profile(client)
+    monkeypatch.setattr(partners, "tidurku_city", lambda city: {"average_score": 77, "sample_size": 12, "period_days": 7})
+    client.post("/api/medicines", headers=h, json={"name": "Montelukast", "dose_per_intake": 1, "intakes_per_day": 1, "stock_units": 10})
+    # tanpa akun TidurKu: skor kota 77 bagus, jadi catatan umum saja
+    r = client.get("/api/wellbeing", headers=h).json()
+    assert r["medicine_notes"][0]["related_to"] is None
+    # akun TidurKu tersambung, rata-rata 4 j 13 m: catatan ditautkan ke TidurKu walau skor kota bagus
+    monkeypatch.setattr(partners, "tidurku_login", lambda e, p: {"token": "t", "expires_in": 3600, "email": e})
+    monkeypatch.setattr(partners, "tidurku_sleep", lambda token, days=14, today=None: [{"day": today, "minutes": 253}])
+    client.post("/api/integrations/tidurku/login", headers=h, json={"email": "a@b.c", "password": "x"})
+    note = client.get("/api/wellbeing", headers=h).json()["medicine_notes"][0]
+    assert note["related_to"] == "tidurku" and note["text"].startswith("Tidurmu 7 hari terakhir rata-rata 4 j 13 m, dan Montelukast")
+
+
+def test_medicine_notes_personal_sleep_enough_overrides_bad_city(client, monkeypatch):
+    h = with_profile(client)
+    monkeypatch.setattr(partners, "tidurku_city", lambda city: {"average_score": 40, "sample_size": 12, "period_days": 7})
+    monkeypatch.setattr(partners, "tidurku_login", lambda e, p: {"token": "t", "expires_in": 3600, "email": e})
+    monkeypatch.setattr(partners, "tidurku_sleep", lambda token, days=14, today=None: [{"day": today, "minutes": 450}])
+    client.post("/api/medicines", headers=h, json={"name": "Montelukast", "dose_per_intake": 1, "intakes_per_day": 1, "stock_units": 10})
+    client.post("/api/integrations/tidurku/login", headers=h, json={"email": "a@b.c", "password": "x"})
+    assert client.get("/api/wellbeing", headers=h).json()["medicine_notes"][0]["related_to"] is None

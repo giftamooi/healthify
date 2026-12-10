@@ -1088,7 +1088,8 @@ def _tidurku_personal(db, user) -> dict:
                 "Menggabungkan mood 7 hari dan WHO-5 dari Teduh dengan skor tidur kota dari TidurKu. "
                 "Bila salah satu API mati, bagian itu berstatus `unavailable` dan bagian lain tetap tampil. "
                 "Bila Teduh menjawab 403, Kode Teduh dihapus (status `consent_revoked`). "
-                "`medicine_notes` mencocokkan efek obat pengguna (kantuk, sulit tidur, mood) dengan data kedua partner."
+                "`medicine_notes` mencocokkan efek obat pengguna (kantuk, sulit tidur, mood) dengan data kedua partner. "
+                "Bila akun TidurKu pengguna tersambung, yang dipakai adalah rata-rata tidurnya sendiri (kurang dari 6 jam dianggap kurang)."
             ),
             response_model=WellbeingOut, responses=errors(401))
 def wellbeing(user=Depends(current_user), db=Depends(get_db)):
@@ -1125,15 +1126,17 @@ def wellbeing(user=Depends(current_user), db=Depends(get_db)):
 
     mood, who5 = teduh.get("average_mood_7d"), teduh.get("latest_who5")
     meds = [_with_days(m) for m in _meds(db, user["id"])]
+    personal = _tidurku_personal(db, user)
     return {
         "teduh": teduh,
         "teduh_city": _teduh_city_part(city),
         "tidurku": tidurku,
-        "tidurku_personal": _tidurku_personal(db, user),
+        "tidurku_personal": personal,
         "message": domain.wellbeing_message(mood, tidurku.get("average_score")),
         "show_support": domain.needs_support(mood, who5),
         "support_url": SUPPORT_URL,
-        "medicine_notes": domain.medicine_notes(meds, mood, tidurku.get("average_score")),
+        "medicine_notes": domain.medicine_notes(meds, mood, tidurku.get("average_score"),
+                                                personal.get("average_minutes_7d")),
         "medicine_disclaimer": domain.MEDICINE_DISCLAIMER,
         "points_earned": record_activity(db, user["id"], "wellbeing_check"),
     }

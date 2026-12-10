@@ -200,14 +200,29 @@ MEDICINE_DISCLAIMER = (
 )
 
 
-def medicine_notes(meds: list[dict], avg_mood: float | None, sleep_score: float | None) -> list[dict]:
+LOW_PERSONAL_SLEEP_MINUTES = 6 * 60  # rata-rata tidur pribadi 7 hari di bawah ini dianggap kurang
+
+
+def _hm(minutes: float) -> str:
+    m = round(minutes)
+    return f"{m // 60} j {m % 60:02d} m"
+
+
+def medicine_notes(meds: list[dict], avg_mood: float | None, sleep_score: float | None,
+                   personal_sleep_minutes: float | None = None) -> list[dict]:
     """Cocokkan efek obat pengguna dengan data Teduh (mood) dan TidurKu (tidur).
 
     `meds` berisi dict dengan kunci name, effects (list), dan side_effects (list teks).
     Setiap obat yang punya efek tetap muncul (related_to = null). Bila data partner
     menunjukkan tidur rendah atau mood turun, catatannya ditautkan ke partner itu.
     """
-    low_sleep = sleep_score is not None and sleep_score < LOW_SLEEP_SCORE
+    # tidur pribadi dari akun TidurKu pengguna lebih tepat daripada skor kota, jadi dipakai bila ada
+    if personal_sleep_minutes is not None:
+        low_sleep = personal_sleep_minutes < LOW_PERSONAL_SLEEP_MINUTES
+        sleep_intro = f"Tidurmu 7 hari terakhir rata-rata {_hm(personal_sleep_minutes)}"
+    else:
+        low_sleep = sleep_score is not None and sleep_score < LOW_SLEEP_SCORE
+        sleep_intro = "Skor tidur di kotamu sedang rendah"
     low_mood = avg_mood is not None and avg_mood < LOW_MOOD
     notes = []
     for m in meds:
@@ -220,7 +235,7 @@ def medicine_notes(meds: list[dict], avg_mood: float | None, sleep_score: float 
                     "Ceritakan ke doktermu, jangan menghentikan obat sendiri.")
             related = "teduh"
         elif low_sleep and effects & {"susah_tidur", "pola_tidur"}:
-            text = (f"Skor tidur di kotamu sedang rendah, dan {name} {effect_text}. "
+            text = (f"{sleep_intro}, dan {name} {effect_text}. "
                     "Bila tidurmu terganggu, tanyakan ke apoteker atau dokter.")
             related = "tidurku"
         else:
