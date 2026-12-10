@@ -1,5 +1,5 @@
 // Komponen dasar gaya "Kebun Kapsi": kartu & tombol tebal dengan bayangan bawah.
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Pressable, Text, TextInput, View, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -68,16 +68,29 @@ export function Button({ title, onPress, icon, loading, disabled, variant = 'pri
   );
 }
 
-export function TextField({ label, error, help, style, ...props }) {
+export function TextField({ label, error, help, style, secureTextEntry, ...props }) {
+  // Kolom password punya tombol mata untuk menampilkan/menyembunyikan isinya
+  const [shown, setShown] = useState(false);
   return (
     <View style={[{ gap: 6 }, style]}>
       <Text style={text.label}>{label}</Text>
-      <TextInput
-        placeholderTextColor="#8A9A92"
-        accessibilityLabel={label}
-        style={[st.input, error && { borderColor: colors.red, backgroundColor: '#FFF8F6' }]}
-        {...props}
-      />
+      <View style={{ justifyContent: 'center' }}>
+        <TextInput
+          placeholderTextColor="#8A9A92"
+          accessibilityLabel={label}
+          style={[st.input, secureTextEntry && { paddingRight: 52 }, error && { borderColor: colors.red, backgroundColor: '#FFF8F6' }]}
+          secureTextEntry={secureTextEntry && !shown}
+          {...(secureTextEntry ? { autoCapitalize: 'none', autoCorrect: false } : null)}
+          {...props}
+        />
+        {secureTextEntry ? (
+          <Pressable onPress={() => setShown((v) => !v)} hitSlop={8} accessibilityRole="button"
+            accessibilityLabel={shown ? 'Sembunyikan password' : 'Tampilkan password'}
+            style={{ position: 'absolute', right: 6, width: 42, height: 42, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name={shown ? 'eye-off' : 'eye'} size={20} color={colors.muted} />
+          </Pressable>
+        ) : null}
+      </View>
       {error ? <Text style={text.error}>{error}</Text> : help ? <Text style={text.help}>{help}</Text> : null}
     </View>
   );
