@@ -78,6 +78,12 @@ export const api = {
   // token jaminan dari Teduh/TidurKu -> token masuk Healthify
   federatedLogin: (assertion, password) =>
     request('/auth/federated', { method: 'POST', body: password ? { token: assertion, password } : { token: assertion } }),
+  // lupa & ganti password
+  forgotPassword: (email) => request('/auth/password/forgot', { method: 'POST', body: { email } }),
+  resetPassword: (email, code, newPassword) =>
+    request('/auth/password/reset', { method: 'POST', body: { email, code, new_password: newPassword } }),
+  changePassword: (token, currentPassword, newPassword) =>
+    request('/auth/password/change', { method: 'POST', token, body: { current_password: currentPassword, new_password: newPassword } }),
   requestEmailCode: (token) => request('/auth/email/verify/request', { method: 'POST', token }),
   verifyEmailCode: (token, code) => request('/auth/email/verify', { method: 'POST', body: { code }, token }),
   setPassword: (token, newPassword, currentPassword) =>

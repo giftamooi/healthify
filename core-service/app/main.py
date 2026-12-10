@@ -10,7 +10,7 @@ from typing import Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import catalog, domain, federation, federation_routes, partners, pharmacy, weather
+from . import catalog, domain, federation, federation_routes, partners, password_routes, pharmacy, weather
 from .db import get_db, init_db
 from .docs import docs_page
 from .security import (
@@ -1176,3 +1176,4 @@ def public_pharmacies(
 
 app.include_router(router)
 app.include_router(federation_routes.router)
+app.include_router(password_routes.router)

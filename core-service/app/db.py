@@ -93,6 +93,17 @@ CREATE TABLE IF NOT EXISTS tidurku_links (
     nights       TEXT,
     fetched_at   TEXT
 );
+-- Kode lupa password: hanya hash yang disimpan, berlaku 30 menit, sekali pakai
+CREATE TABLE IF NOT EXISTS password_resets (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash  TEXT NOT NULL,
+    email      TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at    TEXT,
+    attempts   INTEGER NOT NULL DEFAULT 0
+);
 -- Kode verifikasi email: hanya hash yang disimpan
 CREATE TABLE IF NOT EXISTS email_verifications (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,

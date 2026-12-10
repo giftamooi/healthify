@@ -179,6 +179,20 @@ export default function ProfileScreen({ navigation }) {
           </Card>
 
           <Card style={{ paddingHorizontal: 16, paddingVertical: 6 }}>
+            <Pressable onPress={() => navigation.navigate(profile && profile.has_password === false ? 'AkunBersama' : 'GantiPassword')}
+              accessibilityRole="button"
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: 1.5, borderBottomColor: colors.line }}>
+              <IconTile name="key" size={38} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontFamily: font.black, fontSize: 15, color: colors.ink }}>
+                  {profile && profile.has_password === false ? 'Atur password' : 'Ganti password'}
+                </Text>
+                <Text style={text.help}>
+                  {profile && profile.has_password === false ? 'Akun ini dibuat lewat Teduh/TidurKu' : 'Perlu password lama'}
+                </Text>
+              </View>
+              <Icon name="chevron-right" size={20} color={colors.muted} />
+            </Pressable>
             <Pressable onPress={() => navigation.navigate('AkunBersama')} accessibilityRole="button"
               style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 }}>
               <IconTile name="link" size={38} />

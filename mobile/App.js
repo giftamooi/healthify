@@ -21,6 +21,8 @@ import ApotekScreen from './src/screens/ApotekScreen';
 import KondisiScreen from './src/screens/KondisiScreen';
 import HubungkanTeduhScreen from './src/screens/HubungkanTeduhScreen';
 import HubungkanTidurkuScreen from './src/screens/HubungkanTidurkuScreen';
+import LupaPasswordScreen from './src/screens/LupaPasswordScreen';
+import GantiPasswordScreen from './src/screens/GantiPasswordScreen';
 import ProfileScreen from './src/screens/ProfileScreen';
 import AkunBersamaScreen from './src/screens/AkunBersamaScreen';
 
@@ -83,6 +85,7 @@ function RootNavigator() {
         <>
           <Stack.Screen name="Login" component={LoginScreen} />
           <Stack.Screen name="Register" component={RegisterScreen} />
+          <Stack.Screen name="LupaPassword" component={LupaPasswordScreen} />
         </>
       ) : needsSetup ? (
         <Stack.Screen name="Setup" component={ProfileSetupScreen} />
@@ -94,6 +97,8 @@ function RootNavigator() {
           <Stack.Screen name="HubungkanTeduh" component={HubungkanTeduhScreen} />
           <Stack.Screen name="HubungkanTidurku" component={HubungkanTidurkuScreen} />
           <Stack.Screen name="AkunBersama" component={AkunBersamaScreen} />
+          <Stack.Screen name="GantiPassword" component={GantiPasswordScreen} />
+          <Stack.Screen name="LupaPassword" component={LupaPasswordScreen} />
         </>
       )}
     </Stack.Navigator>

@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import { KeyboardAvoidingView, ScrollView, Text, View } from 'react-native';
 import { Button, TextField } from '../components/ui';
 import Kapsi, { Hills } from '../components/Kapsi';
 import { useAuth } from '../context/AuthContext';
 import { colors, font, text } from '../theme';
 import { hasErrors, validateLogin } from '../utils/validation';
+import { takeFlash } from '../utils/flash';
 
 // Bagian atas layar masuk/daftar: bukit + Kapsi, lembar putih di bawahnya
 export function AuthLayout({ sceneHeight, pose, kapsiSize, children }) {
@@ -84,6 +86,12 @@ export default function LoginScreen({ navigation }) {
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [notice, setNotice] = useState('');
+  // pesan dari layar Lupa password (password baru tersimpan)
+  useFocusEffect(useCallback(() => {
+    const f = takeFlash();
+    if (f) setNotice(f.message);
+  }, []));
 
   const submit = async () => {
     const e = validateLogin({ email, password });
@@ -105,10 +113,13 @@ export default function LoginScreen({ navigation }) {
         <Text style={text.h1}>Masuk</Text>
         <Text style={[text.sub, { marginTop: 4 }]}>Kapsi sudah menunggumu.</Text>
       </View>
+      {notice ? <Text style={{ fontFamily: font.bold, fontSize: 14, color: colors.primary }}>{notice}</Text> : null}
       <TextField label="Email" placeholder="nama@email.com" autoCapitalize="none" keyboardType="email-address"
         autoComplete="email" value={email} onChangeText={setEmail} error={errors.email} />
       <TextField label="Password" placeholder="Minimal 8 karakter" secureTextEntry autoComplete="password"
         value={password} onChangeText={setPassword} error={errors.password} onSubmitEditing={submit} />
+      <Text onPress={() => navigation.navigate('LupaPassword', { email: email.trim() })} accessibilityRole="button"
+        style={{ alignSelf: 'flex-end', fontFamily: font.black, fontSize: 14, color: colors.primary, marginTop: -6 }}>Lupa password?</Text>
       {formError ? <Text style={text.error}>{formError}</Text> : null}
       <Button title="Masuk" onPress={submit} loading={loading} style={{ marginTop: 6 }} />
       <FederatedLogin />

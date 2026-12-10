@@ -75,6 +75,9 @@ Kalau mau coba endpoint yang butuh login, pakai akun uji ini:
 | GET    | `/api/health`                | -       | cek service hidup                           |
 | POST   | `/api/auth/register`         | -       | daftar akun                                 |
 | POST   | `/api/auth/login`            | -       | login, dapat token                          |
+| POST   | `/api/auth/password/forgot`  | -       | lupa password: kirim kode 6 angka ke email  |
+| POST   | `/api/auth/password/reset`   | -       | atur password baru dengan kode dari email   |
+| POST   | `/api/auth/password/change`  | JWT     | ganti password (wajib password lama)        |
 | GET    | `/api/profile`               | JWT     | lihat profil                                |
 | PUT    | `/api/profile`               | JWT     | isi lokasi dan kerentanan                   |
 | GET    | `/api/medicines`             | JWT     | daftar obat                                 |
@@ -98,7 +101,7 @@ Kalau mau coba endpoint yang butuh login, pakai akun uji ini:
 | PUT/DELETE | `/api/auth/federation/consents/{app}` | JWT | izinkan atau cabut "Tautkan ke Teduh/TidurKu" |
 | POST   | `/api/auth/email/verify/request` | JWT | kirim kode verifikasi email (maks 3 per jam) |
 | POST   | `/api/auth/email/verify`     | - / JWT | verifikasi email dengan token tautan atau kode 6 angka |
-| POST   | `/api/auth/password`         | JWT     | atur atau ganti kata sandi                  |
+| POST   | `/api/auth/password`         | JWT     | atur kata sandi pertama (akun dari Teduh/TidurKu) |
 
 Kode status yang mungkin keluar:
 
