@@ -224,7 +224,11 @@ Healthify bekerja sama dengan dua kelompok dari Set L. Ketiga kelompok saling me
 ### Healthify memakai API Teduh
 
 - Endpoint: `GET /partner/users/{kodeTeduh}/wellbeing-summary`, header `X-API-Key` dari Teduh.
-- Kode Teduh ditempel pengguna di Healthify (Profil, Hubungkan Teduh). Pengguna juga harus memberi izin untuk Healthify di aplikasi Teduh. Kalau izinnya dicabut, Teduh membalas 403 dan Healthify memutus hubungannya.
+- Di Healthify (Profil, Hubungkan Teduh) ada tiga cara menghubungkan Teduh. Ketiganya berujung pada Kode Teduh yang sama.
+  - Akun Teduh: pengguna mengisi email dan password Teduh. Healthify memanggil `POST /auth/login` Teduh sekali untuk mencari Kode Teduh. Password dan token Teduh tidak disimpan dan tidak masuk log.
+  - Akun bersama: kalau akun Teduh sudah tersambung lewat Akun bersama, Healthify memakai id akun Teduh dari sambungan itu. Tidak perlu kode atau password.
+  - Kode Teduh: pengguna menempel kodenya sendiri.
+- Pengguna tetap harus memberi izin untuk Healthify di aplikasi Teduh. Kalau izinnya dicabut, Teduh membalas 403 dan Healthify memutus hubungannya.
 - Data yang dipakai: `averageMood7Days`, `latestWho5Score`, `updatedAt`. Ditampilkan di tab Kondisi dan dicocokkan dengan efek obat (`mood`).
 - Batas dari Teduh: 60 permintaan per menit.
 

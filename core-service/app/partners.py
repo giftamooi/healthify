@@ -115,6 +115,37 @@ def teduh_summary(code: str) -> dict:
     }
 
 
+class TeduhLoginFailed(Exception):
+    """Email atau password Teduh salah."""
+
+
+def teduh_login(email: str, password: str) -> str:
+    """Masuk ke Teduh sekali untuk mencari Kode Teduh (id akun) pengguna.
+
+    Password tidak disimpan dan tidak ditulis ke log. Token Teduh yang didapat langsung dibuang.
+    """
+    base = os.getenv("TEDUH_BASE_URL", "https://teduh.stei.site/api").rstrip("/")
+    url = f"{base}/auth/login"
+    start = time.monotonic()
+    try:
+        resp = httpx.post(url, json={"email": email, "password": password},
+                          headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT_SECONDS)
+    except httpx.HTTPError as exc:
+        log.warning("partner=teduh status=error ms=%d path=/auth/login error=%s",
+                    (time.monotonic() - start) * 1000, type(exc).__name__)
+        raise PartnerUnavailable("teduh tidak bisa dihubungi") from exc
+    log.info("partner=teduh status=%d ms=%d path=/auth/login", resp.status_code, (time.monotonic() - start) * 1000)
+    if resp.status_code in (400, 401):
+        raise TeduhLoginFailed()
+    if resp.status_code != 200:
+        raise PartnerUnavailable(f"teduh membalas {resp.status_code}")
+    try:
+        user_id = resp.json()["user"]["id"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise PartnerUnavailable("jawaban login teduh tidak dikenali") from exc
+    return str(user_id)
+
+
 # ---------- TidurKu (agregat anonim per kota) ----------
 def _tidurku_conf() -> tuple[str, str, str]:
     base = os.getenv("TIDURKU_BASE_URL", "https://nomtan.stei.fun/api").rstrip("/")

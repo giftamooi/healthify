@@ -303,12 +303,19 @@ class TidurkuLinkOut(BaseModel):
     via: str = Field(description="password | akun_bersama")
 
 
+class TeduhLoginIn(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"email": "kamu@contoh.com", "password": "rahasia123"}]})
+    email: str = Field(min_length=3, max_length=254, description="Email akun Teduh")
+    password: str = Field(min_length=1, max_length=128, description="Password akun Teduh (hanya dipakai sekali, tidak disimpan)")
+
+
 class IntegrationsOut(BaseModel):
     teduh_connected: bool
     teduh_linked_at: str | None
     tidurku_connected: bool = Field(False, description="true bila akun TidurKu pribadi tersambung (data tidur pribadi)")
     tidurku_email: str | None = None
     tidurku_via: str | None = Field(None, description="password | akun_bersama")
+    teduh_account_linked: bool = Field(False, description="true bila akun Teduh sudah tersambung lewat Akun bersama")
     city: str | None = Field(description="Kota yang dipakai untuk data TidurKu")
 
 
@@ -821,6 +828,7 @@ def integrations(user=Depends(current_user), db=Depends(get_db)):
         "teduh_connected": bool(row and row["teduh_code"]),
         "teduh_linked_at": row["teduh_linked_at"] if row and row["teduh_code"] else None,
         **_tidurku_link_status(db, user["id"]),
+        "teduh_account_linked": _teduh_sub(db, user["id"]) is not None,
         "city": user["city"],
     }
 
@@ -833,21 +841,66 @@ def link_teduh(body: TeduhLinkIn, user=Depends(current_user), db=Depends(get_db)
         code = str(uuid.UUID(body.code.strip()))
     except ValueError:
         raise HTTPException(400, "Kode Teduh harus berbentuk UUID, contoh 3f2b8c1e-4a5d-4c8e-9b1a-2d3e4f5a6b7c")
+    return _save_teduh_code(db, user["id"], code)
+
+
+NO_CONSENT_MSG = "Akun Teduh ditemukan, tapi belum memberi izin untuk Healthify. Buka Teduh, izinkan Healthify, lalu coba lagi"
+
+
+def _save_teduh_code(db, user_id: int, code: str, no_consent_msg: str = "Kode belum diberi izin untuk Healthify di aplikasi Teduh") -> dict:
+    """Cek izin ke Teduh bila bisa, lalu simpan Kode Teduh."""
     verified = False
     try:
         partners.teduh_summary(code)
         verified = True
     except partners.ConsentRevoked:
-        raise HTTPException(400, "Kode belum diberi izin untuk Healthify di aplikasi Teduh")
+        raise HTTPException(400, no_consent_msg)
     except (partners.PartnerNotConfigured, partners.PartnerUnavailable):
         pass  # simpan dulu, dicek lagi saat GET /api/wellbeing
     db.execute(
         "INSERT INTO integrations (user_id, teduh_code, teduh_linked_at) VALUES (?, ?, ?) "
         "ON CONFLICT(user_id) DO UPDATE SET teduh_code = excluded.teduh_code, teduh_linked_at = excluded.teduh_linked_at",
-        (user["id"], code, datetime.now(WIB).isoformat(timespec="seconds")),
+        (user_id, code, datetime.now(WIB).isoformat(timespec="seconds")),
     )
     db.commit()
     return {"connected": True, "verified": verified}
+
+
+def _teduh_sub(db, user_id: int) -> str | None:
+    """Id akun Teduh bila akun ini sudah tersambung ke Teduh lewat Akun bersama."""
+    row = db.execute("SELECT sub FROM identity_links WHERE user_id = ? AND iss = 'teduh'", (user_id,)).fetchone()
+    return row["sub"] if row else None
+
+
+@router.post("/integrations/teduh/login", tags=["kondisi"], summary="Hubungkan Teduh dengan email dan password Teduh",
+             description=(
+                 "Healthify masuk ke Teduh sekali untuk mencari Kode Teduh milikmu, lalu menyimpannya. "
+                 "Password dan token Teduh tidak disimpan. Izin untuk Healthify tetap harus dinyalakan di aplikasi Teduh. "
+                 "Batas: 10 percobaan per menit."
+             ),
+             response_model=TeduhLinkOut, responses=errors(400, 401, 429, 503))
+def link_teduh_login(body: TeduhLoginIn, user=Depends(current_user), db=Depends(get_db)):
+    try:
+        federation.check_rate(f"teduh-login:{user['id']}")
+    except federation.FederationError:
+        raise HTTPException(429, "Terlalu sering mencoba, tunggu sebentar")
+    try:
+        code = partners.teduh_login(body.email.strip(), body.password)
+    except partners.TeduhLoginFailed:
+        raise HTTPException(400, "Email atau password Teduh salah")
+    except partners.PartnerUnavailable:
+        raise HTTPException(503, "Teduh sedang tidak bisa dihubungi, coba lagi nanti")
+    return _save_teduh_code(db, user["id"], code, NO_CONSENT_MSG)
+
+
+@router.post("/integrations/teduh/akun-bersama", tags=["kondisi"], summary="Hubungkan Teduh lewat Akun bersama",
+             description="Memakai akun Teduh yang sudah tersambung lewat Akun bersama, tanpa kode dan tanpa password.",
+             response_model=TeduhLinkOut, responses=errors(400, 401))
+def link_teduh_federated(user=Depends(current_user), db=Depends(get_db)):
+    sub = _teduh_sub(db, user["id"])
+    if not sub:
+        raise HTTPException(400, "Akun Teduh belum tersambung lewat Akun bersama")
+    return _save_teduh_code(db, user["id"], sub, NO_CONSENT_MSG)
 
 
 @router.delete("/integrations/teduh", status_code=204, tags=["kondisi"], summary="Putuskan Teduh",

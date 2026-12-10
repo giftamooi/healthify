@@ -59,6 +59,9 @@ export const api = {
   getWellbeing: (token) => request('/wellbeing', { token, timeoutMs: 25000 }),
   getIntegrations: (token) => request('/integrations', { token }),
   linkTeduh: (token, code) => request('/integrations/teduh', { method: 'PUT', body: { code }, token, timeoutMs: 20000 }),
+  linkTeduhLogin: (token, email, password) =>
+    request('/integrations/teduh/login', { method: 'POST', body: { email, password }, token, timeoutMs: 25000 }),
+  linkTeduhShared: (token) => request('/integrations/teduh/akun-bersama', { method: 'POST', token, timeoutMs: 20000 }),
   unlinkTeduh: (token) => request('/integrations/teduh', { method: 'DELETE', token }),
   // akun TidurKu pribadi (data tidur pengguna sendiri)
   linkTidurkuLogin: (token, email, password) =>

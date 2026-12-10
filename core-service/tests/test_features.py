@@ -447,3 +447,79 @@ def test_tidurku_sleep_client_groups_by_wib_day(monkeypatch, caplog):
     assert nights == [{"day": "2026-12-09", "minutes": 420}, {"day": "2026-12-10", "minutes": 430}]
     assert sent["url"].endswith("/sleep-sessions?from=2026-11-26&limit=100") and sent["auth"] == "Bearer token-rahasia"
     assert "token-rahasia" not in caplog.text and "partner=tidurku status=200" in caplog.text
+
+
+# ---------- hubungkan Teduh tanpa kode ----------
+def test_link_teduh_with_teduh_login(client, monkeypatch):
+    h = with_profile(client)
+    seen = {}
+
+    def fake_login(email, password):
+        seen["email"] = email
+        return TEDUH_CODE
+
+    monkeypatch.setattr(partners, "teduh_login", fake_login)
+    r = client.post("/api/integrations/teduh/login", headers=h, json={"email": " Kamu@Contoh.com ", "password": "rahasia"})
+    assert r.status_code == 200 and r.json() == {"connected": True, "verified": True}
+    assert seen["email"] == "Kamu@Contoh.com"
+    assert client.get("/api/integrations", headers=h).json()["teduh_connected"] is True
+
+
+def test_link_teduh_login_wrong_password_and_no_consent(client, monkeypatch):
+    h = with_profile(client)
+
+    def wrong(email, password):
+        raise partners.TeduhLoginFailed()
+
+    monkeypatch.setattr(partners, "teduh_login", wrong)
+    r = client.post("/api/integrations/teduh/login", headers=h, json={"email": "a@b.c", "password": "x"})
+    assert r.status_code == 400 and "salah" in r.json()["detail"]
+
+    def no_consent(code):
+        raise partners.ConsentRevoked("teduh")
+
+    monkeypatch.setattr(partners, "teduh_login", lambda e, p: TEDUH_CODE)
+    monkeypatch.setattr(partners, "teduh_summary", no_consent)
+    r = client.post("/api/integrations/teduh/login", headers=h, json={"email": "a@b.c", "password": "x"})
+    assert r.status_code == 400 and "izin" in r.json()["detail"]
+    assert client.get("/api/integrations", headers=h).json()["teduh_connected"] is False
+
+
+def test_link_teduh_from_shared_account(client):
+    import os
+    import sqlite3
+
+    h = with_profile(client)
+    assert client.get("/api/integrations", headers=h).json()["teduh_account_linked"] is False
+    assert client.post("/api/integrations/teduh/akun-bersama", headers=h).status_code == 400
+    db = sqlite3.connect(os.environ["DB_PATH"])
+    uid = db.execute("SELECT id FROM users").fetchone()[0]
+    db.execute("INSERT INTO identity_links (iss, sub, user_id, linked_at) VALUES ('teduh', ?, ?, '2026-12-10')", (TEDUH_CODE, uid))
+    db.commit()
+    db.close()
+    assert client.get("/api/integrations", headers=h).json()["teduh_account_linked"] is True
+    r = client.post("/api/integrations/teduh/akun-bersama", headers=h)
+    assert r.status_code == 200 and r.json()["connected"] is True
+    assert client.get("/api/integrations", headers=h).json()["teduh_connected"] is True
+
+
+def test_teduh_login_never_logs_password(monkeypatch, caplog):
+    import httpx
+
+    class Resp:
+        status_code = 200
+
+        def json(self):
+            return {"token": "jwt-teduh", "user": {"id": TEDUH_CODE}}
+
+    sent = {}
+
+    def fake_post(url, json, headers, timeout):
+        sent.update(url=url, body=json)
+        return Resp()
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    with caplog.at_level("INFO"):
+        assert partners.teduh_login("a@b.c", "rahasia-banget") == TEDUH_CODE
+    assert sent["url"].endswith("/auth/login") and sent["body"]["password"] == "rahasia-banget"
+    assert "rahasia-banget" not in caplog.text and "jwt-teduh" not in caplog.text and "a@b.c" not in caplog.text
